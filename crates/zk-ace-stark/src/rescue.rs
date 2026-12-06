@@ -4,8 +4,8 @@
 //! SECURITY: The full 256-bit (4-element) digest is used for commitments.
 //! Previous versions truncated to 64 bits, reducing security to ~32-bit PQ.
 
-use winterfell::math::{fields::f64::BaseElement, FieldElement};
 use winterfell::crypto::{hashers::Rp64_256, Digest, ElementHasher};
+use winterfell::math::{fields::f64::BaseElement, FieldElement};
 
 /// Hash field elements using Rescue-Prime, returning the full 4-element digest.
 /// Each element is 64 bits, giving 256-bit total security.

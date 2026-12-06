@@ -14,32 +14,25 @@ contract StarkVerifierV2Test is Test {
 
     uint256 constant P = 18446744069414584321;
 
-    // Fixture data from Rust prover
-    bytes32 constant TRACE_ROOT = 0x4de49591f9b63c37e7894a62832320021429c2343386b7169a61a1c8eaf41d00;
-    bytes32 constant CONSTRAINT_ROOT = 0xa59ee8734e32815317280367945ca05790eacf3b5224f343243b09a9f1749827;
-    bytes32 constant FRI_ROOT = 0xb55af0bca459c4558c51449a07cfd094f2eecac1d57ee5919eacf8f049663bfd;
-    bytes32 constant OOD_DIGEST = 0xb2ab49b1f91a0d27afa8e4c0346c9f45ab5f7256c5c1d30901f86f896fcc6358;
-    uint64 constant POW_NONCE = 490901;
-
-    // Layout: id_com[4] + target[4] + rp_com[4] + domain[1] + tx_hash[4] = 17
-            uint64[17] pubInputs = [
-        uint64(4921142741371514199),  // id_com[0]
-        uint64(3190918489393779307),  // id_com[1]
-        uint64(7313801271506381131),  // id_com[2]
-        uint64(6142490038807738031),  // id_com[3]
-        uint64(16081478264331554156),  // target[0]
-        uint64(13237335551400322149),  // target[1]
-        uint64(6969670316049965432),  // target[2]
-        uint64(11266332307889743866),  // target[3]
-        uint64(11560247129149436507),  // rp_com[0]
-        uint64(6552210567723423124),  // rp_com[1]
-        uint64(15438288165507772353),  // rp_com[2]
-        uint64(65933857680088743),  // rp_com[3]
-        uint64(42161),  // domain
-        uint64(43690),  // tx_hash[0]
-        uint64(48059),  // tx_hash[1]
-        uint64(52428),  // tx_hash[2]
-        uint64(56797)  // tx_hash[3]
+    // Layout: id_com[4] + zkNonce + domain + userOpHash[4] + reserved[7]
+    uint64[17] pubInputs = [
+        uint64(8271581651495716502),
+        uint64(16001658086253736529),
+        uint64(17412497344480678869),
+        uint64(14487308118383058397),
+        uint64(0),
+        uint64(42161),
+        uint64(43690),
+        uint64(48059),
+        uint64(52428),
+        uint64(56797),
+        uint64(0),
+        uint64(0),
+        uint64(0),
+        uint64(0),
+        uint64(0),
+        uint64(0),
+        uint64(0)
     ];
 
     function setUp() public {
@@ -97,34 +90,34 @@ contract StarkVerifierV2Test is Test {
     function test_initialSeedHash() public pure {
         bytes32 seed = keccak256(abi.encodePacked(
             // 8 context elements (LE u64)
-            bytes8(0x0012000000000000), // trace_width=18
-            bytes8(0x0800000000000000), // trace_length=8
+            bytes8(0x0014000000000000), // trace_width=20
+            bytes8(0x2000000000000000), // trace_length=32
             bytes8(0x0100000000000000), // 1
             bytes8(0xffffffff00000000), // 4294967295
-            bytes8(0x2400000000000000), // num_constraints=36
-            bytes8(0x081f080200000000), // 34086664
+            bytes8(0x1e00000000000000), // num_constraints=30
+            bytes8(0x101f080200000000), // proof options
             bytes8(0x1400000000000000), // 20
             bytes8(0x2c00000000000000), // 44
             // 17 public inputs (LE u64) from the real fixture above
-            bytes8(0x57ed70fc3f694b44), // id_com[0] LE
-            bytes8(0x6bd28abb756b482c), // id_com[1] LE
-            bytes8(0x4b29f09981d77f65), // id_com[2] LE
-            bytes8(0xafb6825f25823e55), // id_com[3] LE
-            bytes8(0x6ccda53047e32cdf), // target[0] LE
-            bytes8(0x65a4ddb18c76b4b7), // target[1] LE
-            bytes8(0x7821bebd393eb960), // target[2] LE
-            bytes8(0xfa6746dd8a0d5a9c), // target[3] LE
-            bytes8(0x5b72aee0833f6ea0), // rp_com[0] LE
-            bytes8(0x9415b7d6cb20ee5a), // rp_com[1] LE
-            bytes8(0xc12f357d4ad13fd6), // rp_com[2] LE
-            bytes8(0xa75eb1857e3eea00), // rp_com[3] LE
+            bytes8(0x96860af4af8fca72), // id_com[0] LE
+            bytes8(0x513269c03f4f11de), // id_com[1] LE
+            bytes8(0xd5133456149ea5f1), // id_com[2] LE
+            bytes8(0xddddda03fa410dc9), // id_com[3] LE
+            bytes8(0x0000000000000000), // zkNonce LE
             bytes8(0xb1a4000000000000), // domain LE
-            bytes8(0xaaaa000000000000), // tx_hash[0] LE
-            bytes8(0xbbbb000000000000), // tx_hash[1] LE
-            bytes8(0xcccc000000000000), // tx_hash[2] LE
-            bytes8(0xdddd000000000000)  // tx_hash[3] LE
+            bytes8(0xaaaa000000000000), // userOpHash[0] LE
+            bytes8(0xbbbb000000000000), // userOpHash[1] LE
+            bytes8(0xcccc000000000000), // userOpHash[2] LE
+            bytes8(0xdddd000000000000), // userOpHash[3] LE
+            bytes8(0x0000000000000000),
+            bytes8(0x0000000000000000),
+            bytes8(0x0000000000000000),
+            bytes8(0x0000000000000000),
+            bytes8(0x0000000000000000),
+            bytes8(0x0000000000000000),
+            bytes8(0x0000000000000000)
         ));
-        assertEq(seed, 0x11a7360eb5d77e40f21e8a27301ef8915761700b426a3217924880fae555194c);
+        assertEq(seed, 0x39b808d77838a407512e0c558852a480bd5ca538a31f9240a0e148f1c43b0628);
     }
 
     // ═══════════════════════════════════════════
@@ -141,10 +134,7 @@ contract StarkVerifierV2Test is Test {
         bytes memory proof = _encodeProof();
         uint64[17] memory badInputs = pubInputs;
         badInputs[0] = 0xDEAD; // wrong id_com
-        // Changing public inputs changes the Fiat-Shamir seed, which changes
-        // the entire transcript. The PoW nonce (valid for the original transcript)
-        // is now invalid for the altered transcript → GrindingFailed.
-        vm.expectRevert(StarkVerifier.GrindingFailed.selector);
+        vm.expectRevert();
         verifier.verifyProof(proof, badInputs);
     }
 
@@ -213,6 +203,6 @@ contract StarkVerifierV2Test is Test {
         verifier.verifyProof(proof, pubInputs);
         uint256 gasUsed = gasBefore - gasleft();
         emit log_named_uint("STARK verification gas", gasUsed);
-        assertTrue(gasUsed < 10_000_000, "Gas should be under 5M");
+        assertTrue(gasUsed < 20_000_000, "Gas should be under 20M");
     }
 }

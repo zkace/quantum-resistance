@@ -32,28 +32,39 @@ contract StarkZkAceAccountTest is Test {
         account = new StarkZkAceAccount(entryPoint, verifier, TEST_ID_COM);
     }
 
-    function _signatureFor(bytes memory callData) internal view returns (bytes memory) {
-        uint256 hval = uint256(keccak256(callData));
+    function _signatureFor(bytes32 userOpHash, uint256 proofNonce) internal view returns (bytes memory) {
+        uint256 hval = uint256(userOpHash);
         uint64[17] memory pubInputs = [
             uint64(uint256(TEST_ID_COM) >> 192),
             uint64(uint256(TEST_ID_COM) >> 128),
             uint64(uint256(TEST_ID_COM) >> 64),
             uint64(uint256(TEST_ID_COM)),
-            uint64(1),
-            uint64(2),
-            uint64(3),
-            uint64(4),
-            uint64(0),
-            uint64(0),
-            uint64(0),
-            uint64(0),
+            uint64(proofNonce),
             uint64(block.chainid),
             uint64((hval >> 192) % 18446744069414584321),
             uint64(((hval >> 128) & 0xFFFFFFFFFFFFFFFF) % 18446744069414584321),
             uint64(((hval >> 64) & 0xFFFFFFFFFFFFFFFF) % 18446744069414584321),
-            uint64((hval & 0xFFFFFFFFFFFFFFFF) % 18446744069414584321)
+            uint64((hval & 0xFFFFFFFFFFFFFFFF) % 18446744069414584321),
+            uint64(0),
+            uint64(0),
+            uint64(0),
+            uint64(0),
+            uint64(0),
+            uint64(0),
+            uint64(0)
         ];
         return abi.encode(hex"1234", pubInputs);
+    }
+
+    function _signatureWithReserved(bytes32 userOpHash, uint256 proofNonce, uint256 reservedIndex, uint64 value)
+        internal
+        view
+        returns (bytes memory)
+    {
+        (bytes memory proof, uint64[17] memory pubInputs) =
+            abi.decode(_signatureFor(userOpHash, proofNonce), (bytes, uint64[17]));
+        pubInputs[reservedIndex] = value;
+        return abi.encode(proof, pubInputs);
     }
 
     function _userOp(uint256 nonce, bytes memory callData, bytes memory signature)
@@ -69,50 +80,62 @@ contract StarkZkAceAccountTest is Test {
 
     function test_validateUserOp_acceptsValidProofAndAdvancesNonce() public {
         bytes memory callData = abi.encodeWithSelector(bytes4(0x12345678));
-        PackedUserOperation memory op = _userOp(0, callData, _signatureFor(callData));
+        bytes32 userOpHash = bytes32(uint256(1));
+        PackedUserOperation memory op = _userOp(0, callData, _signatureFor(userOpHash, 0));
 
         vm.prank(address(entryPoint));
-        uint256 validationData = account.validateUserOp(op, bytes32(uint256(1)), 0);
+        uint256 validationData = account.validateUserOp(op, userOpHash, 0);
 
         assertEq(validationData, 0);
         assertEq(account.zkNonce(), 1);
     }
 
-    function test_validateUserOp_doesNotBindToUserOpHash() public {
+    function test_validateUserOp_rejectsChangedUserOpHash() public {
         bytes memory callData = abi.encodeWithSelector(bytes4(0x12345678));
-        PackedUserOperation memory op = _userOp(0, callData, _signatureFor(callData));
+        bytes32 signedHash = bytes32(uint256(1));
+        bytes32 submittedHash = bytes32(uint256(2));
+        PackedUserOperation memory op = _userOp(0, callData, _signatureFor(signedHash, 0));
 
         vm.prank(address(entryPoint));
-        account.validateUserOp(op, bytes32(uint256(1)), 0);
-
-        vm.prank(address(entryPoint));
-        account.validateUserOp(op, bytes32(uint256(2)), 0);
-
-        assertEq(account.zkNonce(), 2, "userOpHash changes do not affect validation");
+        vm.expectPartialRevert(StarkZkAceAccount.UserOpHashMismatch.selector);
+        account.validateUserOp(op, submittedHash, 0);
     }
 
-    function test_validateUserOp_acceptsSameSignatureWithFreshEntryPointNonceAtAccountLayer() public {
+    function test_validateUserOp_rejectsReusedProofNonce() public {
         bytes memory callData = abi.encodeWithSelector(bytes4(0x12345678));
-        bytes memory signature = _signatureFor(callData);
+        bytes32 userOpHash = bytes32(uint256(11));
+        bytes memory signature = _signatureFor(userOpHash, 0);
         PackedUserOperation memory first = _userOp(0, callData, signature);
         PackedUserOperation memory second = _userOp(1, callData, signature);
 
         vm.prank(address(entryPoint));
-        account.validateUserOp(first, bytes32(uint256(11)), 0);
+        account.validateUserOp(first, userOpHash, 0);
 
         vm.prank(address(entryPoint));
-        account.validateUserOp(second, bytes32(uint256(22)), 0);
+        vm.expectPartialRevert(StarkZkAceAccount.NonceMismatch.selector);
+        account.validateUserOp(second, userOpHash, 0);
 
-        assertEq(account.zkNonce(), 2, "account layer alone accepts the reused proof payload");
+        assertEq(account.zkNonce(), 1);
     }
 
-    function test_validateUserOp_rejectsTxHashMismatch() public {
+    function test_validateUserOp_rejectsWrongProofNonce() public {
         bytes memory callData = abi.encodeWithSelector(bytes4(0x12345678));
-        bytes memory otherCallData = abi.encodeWithSelector(bytes4(0x87654321));
-        PackedUserOperation memory op = _userOp(0, callData, _signatureFor(otherCallData));
+        bytes32 userOpHash = bytes32(uint256(1));
+        PackedUserOperation memory op = _userOp(0, callData, _signatureFor(userOpHash, 1));
 
         vm.prank(address(entryPoint));
-        vm.expectRevert();
-        account.validateUserOp(op, bytes32(uint256(1)), 0);
+        vm.expectPartialRevert(StarkZkAceAccount.NonceMismatch.selector);
+        account.validateUserOp(op, userOpHash, 0);
+    }
+
+    function test_validateUserOp_rejectsReservedPublicInput() public {
+        bytes memory callData = abi.encodeWithSelector(bytes4(0x12345678));
+        bytes32 userOpHash = bytes32(uint256(1));
+        PackedUserOperation memory op =
+            _userOp(0, callData, _signatureWithReserved(userOpHash, 0, 10, 1));
+
+        vm.prank(address(entryPoint));
+        vm.expectPartialRevert(StarkZkAceAccount.ReservedInputNonZero.selector);
+        account.validateUserOp(op, userOpHash, 0);
     }
 }

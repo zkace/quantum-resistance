@@ -1,0 +1,15 @@
+{
+  "name": "zk-ace-stark-wasm",
+  "type": "module",
+  "version": "0.1.0",
+  "files": [
+    "zk_ace_stark_wasm_bg.wasm",
+    "zk_ace_stark_wasm.js",
+    "zk_ace_stark_wasm.d.ts"
+  ],
+  "main": "zk_ace_stark_wasm.js",
+  "types": "zk_ace_stark_wasm.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

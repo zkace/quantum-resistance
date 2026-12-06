@@ -1,0 +1,17 @@
+{
+  "name": "zk-ace-sphincs-wasm",
+  "type": "module",
+  "description": "Browser WASM bindings for ZK-ACE v2 SPHINCS- C7 post-quantum signer",
+  "version": "0.2.0",
+  "license": "MIT",
+  "files": [
+    "zk_ace_sphincs_wasm_bg.wasm",
+    "zk_ace_sphincs_wasm.js",
+    "zk_ace_sphincs_wasm.d.ts"
+  ],
+  "main": "zk_ace_sphincs_wasm.js",
+  "types": "zk_ace_sphincs_wasm.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

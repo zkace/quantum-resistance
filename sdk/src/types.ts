@@ -1,31 +1,116 @@
-import type { Hex } from 'viem';
+import type { Address, Hex } from 'viem';
 
-export type HashChoice = 'rescue' | 'poseidon2';
+export type ValidatorScheme = 'sphincs-c7' | 'stark-v2';
 
-export interface ZkAceWitness {
-  /** 256-bit Root Entropy Value (hex, 32 bytes) */
-  rev: `0x${string}`;
-  /** Commitment salt (hex, 32 bytes) */
-  salt: `0x${string}`;
-  /** Algorithm ID for context derivation */
-  algId: bigint;
-  /** Chain/application domain (e.g., chain ID) */
-  domain: bigint;
-  /** Derivation index */
-  index: bigint;
-  /** Replay-prevention nonce */
-  nonce: bigint;
-  /** Hash function for idCom / rpCom derivation. Defaults to Poseidon2. */
-  hashChoice?: HashChoice;
+/** Single call entry for `ZkAceAccountV2.executeBatch(Call[])` (inherited from BaseAccount). */
+export interface AccountCall {
+  target: Address;
+  value: bigint;
+  data: Hex;
 }
 
-export type ZkAcePublicInputs = bigint[];
+export interface Erc7677PaymasterResult {
+  paymaster?: Address;
+  paymasterData?: Hex;
+  paymasterVerificationGasLimit?: Hex | bigint;
+  paymasterPostOpGasLimit?: Hex | bigint;
+  isFinal?: boolean;
+}
 
-export interface ProofResult {
-  proof: Hex;
-  publicInputs: ZkAcePublicInputs;
+export interface ZkAceWitnessV2 {
+  /** 256-bit secret key material (0x-prefixed 32-byte hex for STARK v2, or 64-byte master seed for SPHINCS- C7). */
+  secret: Hex;
+  /** Chain ID (block.chainid). */
+  chainId: bigint;
+  /** Monotonic account-local zkNonce. */
+  nonce: bigint;
+  /** Validator scheme. Defaults to 'sphincs-c7' (~106k gas, 3,704 B, pure Keccak-256). */
+  scheme?: ValidatorScheme;
+  /** Vault account address. When provided, automatically scopes `pqUserOpMessage(account, guardian, authEpoch, userOpHash)`. */
+  account?: Address;
+  /** Active hardware ECDSA guardian (`0x000...000` for Pure Post-Quantum mode). */
+  guardian?: Address;
+  /** Current on-chain `authEpoch` (starts at 0; increments on rotation/upgrade/guardian update/invalidateSignatures). */
+  authEpoch?: bigint;
+}
+
+export interface HybridEip712Domain {
+  name: 'ZK-ACE Vault';
+  version: '2';
+  chainId: bigint;
+  verifyingContract: Address;
+}
+
+export interface HybridUserOpTypedData {
+  domain: HybridEip712Domain;
+  types: {
+    HybridUserOp: readonly [
+      { readonly name: 'userOpHash'; readonly type: 'bytes32' },
+      { readonly name: 'zkNonce'; readonly type: 'uint256' },
+      { readonly name: 'authEpoch'; readonly type: 'uint64' },
+    ];
+  };
+  primaryType: 'HybridUserOp';
+  message: {
+    userOpHash: Hex;
+    zkNonce: bigint;
+    authEpoch: bigint;
+  };
+}
+
+export interface HybridEip1271TypedData {
+  domain: HybridEip712Domain;
+  types: {
+    HybridEip1271: readonly [
+      { readonly name: 'hash'; readonly type: 'bytes32' },
+      { readonly name: 'authEpoch'; readonly type: 'uint64' },
+    ];
+  };
+  primaryType: 'HybridEip1271';
+  message: {
+    hash: Hex;
+    authEpoch: bigint;
+  };
+}
+
+export interface ProofResultV2 {
+  scheme: ValidatorScheme;
+  /** 32-byte canonical identity commitment stored by ZkAceAccountV2. */
   idCom: Hex;
-  hashChoice: HashChoice;
-  /** ABI-encoded signature bytes for userOp.signature */
-  encodedSignature: Hex;
+  /** Raw signature/proof bytes passed directly as ERC-4337 `userOp.signature` (zero ABI-decode overhead). */
+  signature: Hex;
+  /** Byte length of the authorization payload. */
+  byteLength: number;
+}
+
+/** ERC-4337 v0.7 unpacked UserOperation RPC payload expected by Pimlico / Alchemy / Alto bundlers. */
+export interface UserOperationV07 {
+  sender: Address;
+  nonce: bigint;
+  factory?: Address | null;
+  factoryData?: Hex | null;
+  callData: Hex;
+  callGasLimit: bigint;
+  verificationGasLimit: bigint;
+  preVerificationGas: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  paymaster?: Address | null;
+  paymasterVerificationGasLimit?: bigint | null;
+  paymasterPostOpGasLimit?: bigint | null;
+  paymasterData?: Hex | null;
+  signature: Hex;
+}
+
+/** Packed struct matching EntryPoint v0.7 `getUserOpHash(PackedUserOperation)`. */
+export interface PackedUserOperationV07 {
+  sender: Address;
+  nonce: bigint;
+  initCode: Hex;
+  callData: Hex;
+  accountGasLimits: Hex;
+  preVerificationGas: bigint;
+  gasFees: Hex;
+  paymasterAndData: Hex;
+  signature: Hex;
 }

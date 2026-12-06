@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ZK-ACE | Quantum-Resistant EVM Wallets</title>
-<meta name="description" content="The first zero-knowledge authorization layer for post-quantum blockchain security. Protect your assets with identity-bound proofs, not vulnerable keys.">
+<title>ZK-ACE v2 | Post-Quantum Modular EVM Wallets</title>
+<meta name="description" content="Formally verified modular ERC-4337 v0.7 post-quantum smart accounts powered by SPHINCS- C7 (~106k gas verify, 258,913 handleOps), optional 2-of-2 EIP-712 Hybrid Hardware Guardian + 48h Quantum Sunset, authEpoch replay defense, and True-ZK STARK v2.">
 
 <!-- Fonts -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -12,9 +12,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@300;400;500;600&family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
 
 <style>
-/* ═══════════════════════════════════════════ */
-/*  DESIGN SYSTEM                             */
-/* ═══════════════════════════════════════════ */
 :root {
   --bg:        #06060C;
   --bg-raised: #0D0D16;
@@ -27,12 +24,13 @@
   --blue:      #3B6EFF;
   --violet:    #8B5CF6;
   --green:     #22D68A;
+  --amber:     #F0A830;
   --red:       #FF4D6A;
 
   --text:      #E8ECF4;
-  --text-dim:  #7A8194;
-  --text-mute: #4A4F63;
-  --border:    rgba(255,255,255,0.06);
+  --text-dim:  #8A91A6;
+  --text-mute: #555B72;
+  --border:    rgba(255,255,255,0.07);
 
   --font-display: 'Instrument Serif', Georgia, serif;
   --font-body:    'DM Sans', system-ui, sans-serif;
@@ -54,26 +52,18 @@ html {
 }
 
 body { overflow-x: hidden; }
-
-::selection {
-  background: var(--cyan);
-  color: var(--bg);
-}
-
+::selection { background: var(--cyan); color: var(--bg); }
 a { color: var(--cyan); text-decoration: none; transition: opacity 0.2s; }
 a:hover { opacity: 0.8; }
 
-/* ═══════════════════════════════════════════ */
-/*  NAVIGATION                                */
-/* ═══════════════════════════════════════════ */
+/* NAVIGATION */
 nav {
   position: fixed; top: 0; left: 0; right: 0; z-index: 100;
   display: flex; align-items: center; justify-content: space-between;
-  padding: 1.25rem 3rem;
-  background: rgba(6,6,12,0.7);
+  padding: 1.15rem 3rem;
+  background: rgba(6,6,12,0.78);
   backdrop-filter: blur(24px) saturate(1.4);
   border-bottom: 1px solid var(--border);
-  transition: background 0.4s;
 }
 
 .nav-logo {
@@ -82,131 +72,87 @@ nav {
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text);
+  display: flex; align-items: center; gap: 0.5rem;
 }
 .nav-logo span { color: var(--cyan); }
-
-.nav-links {
-  display: flex; gap: 2.5rem; list-style: none;
+.nav-ver {
+  font-size: 0.65rem; padding: 0.12rem 0.45rem;
+  border: 1px solid rgba(0,240,255,0.28);
+  background: var(--cyan-glow);
+  color: var(--cyan);
 }
+
+.nav-links { display: flex; gap: 2rem; list-style: none; }
 .nav-links a {
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: var(--text-dim);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  transition: color 0.3s;
+  font-size: 0.82rem; font-weight: 500; color: var(--text-dim);
+  letter-spacing: 0.04em; text-transform: uppercase; transition: color 0.3s;
 }
 .nav-links a:hover { color: var(--text); opacity: 1; }
 
 .nav-cta {
-  padding: 0.55rem 1.5rem;
+  padding: 0.55rem 1.4rem;
   border: 1px solid var(--cyan);
   color: var(--cyan) !important;
   font-family: var(--font-mono);
-  font-size: 0.8rem;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 0.78rem; font-weight: 500;
+  letter-spacing: 0.06em; text-transform: uppercase;
   transition: all 0.3s var(--ease);
 }
 .nav-cta:hover {
-  background: var(--cyan);
-  color: var(--bg) !important;
+  background: var(--cyan); color: var(--bg) !important;
   box-shadow: 0 0 30px rgba(0,240,255,0.2);
 }
 
-/* ═══════════════════════════════════════════ */
-/*  HERO                                      */
-/* ═══════════════════════════════════════════ */
+/* HERO */
 .hero {
   position: relative;
   min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  display: flex; flex-direction: column; justify-content: center;
   padding: 8rem 3rem 4rem;
   overflow: hidden;
 }
-
-.hero-canvas {
-  position: absolute; inset: 0; z-index: 0;
-}
-
+.hero-canvas { position: absolute; inset: 0; z-index: 0; }
 .hero-gradient {
-  position: absolute;
-  top: -20%; left: -10%;
-  width: 80vw; height: 80vh;
+  position: absolute; top: -20%; left: -10%; width: 80vw; height: 80vh;
   background: radial-gradient(ellipse, rgba(0,240,255,0.06) 0%, transparent 60%);
   pointer-events: none;
 }
-
 .hero-gradient-2 {
-  position: absolute;
-  bottom: -10%; right: -5%;
-  width: 60vw; height: 50vh;
+  position: absolute; bottom: -10%; right: -5%; width: 60vw; height: 50vh;
   background: radial-gradient(ellipse, rgba(59,110,255,0.04) 0%, transparent 60%);
   pointer-events: none;
 }
-
-.hero-content {
-  position: relative; z-index: 2;
-  max-width: 900px;
-}
+.hero-content { position: relative; z-index: 2; max-width: 940px; }
 
 .hero-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.4rem 1rem 0.4rem 0.6rem;
+  display: inline-flex; align-items: center; gap: 0.6rem;
+  padding: 0.42rem 1rem 0.42rem 0.65rem;
   background: var(--cyan-glow);
-  border: 1px solid rgba(0,240,255,0.15);
+  border: 1px solid rgba(0,240,255,0.18);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--cyan);
-  margin-bottom: 2rem;
+  font-size: 0.72rem; font-weight: 500; letter-spacing: 0.07em; text-transform: uppercase;
+  color: var(--cyan); margin-bottom: 2rem;
   animation: fadeInUp 0.8s var(--ease) both;
 }
-
 .hero-badge::before {
-  content: '';
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan);
+  content: ''; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--cyan); box-shadow: 0 0 8px var(--cyan);
   animation: pulse 2s ease-in-out infinite;
 }
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
-}
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
 .hero h1 {
   font-family: var(--font-display);
-  font-size: clamp(3rem, 6.5vw, 5.5rem);
-  font-weight: 400;
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-  color: var(--text);
-  margin-bottom: 1.5rem;
+  font-size: clamp(3rem, 6.3vw, 5.4rem);
+  font-weight: 400; line-height: 1.05; letter-spacing: -0.03em;
+  color: var(--text); margin-bottom: 1.4rem;
   animation: fadeInUp 0.8s 0.1s var(--ease) both;
 }
-
-.hero h1 em {
-  font-style: italic;
-  color: var(--cyan);
-  text-shadow: 0 0 60px rgba(0,240,255,0.2);
-}
+.hero h1 em { font-style: italic; color: var(--cyan); text-shadow: 0 0 60px rgba(0,240,255,0.2); }
 
 .hero-sub {
-  font-size: 1.15rem;
-  line-height: 1.7;
-  color: var(--text-dim);
-  max-width: 600px;
-  margin-bottom: 2.5rem;
+  font-size: 1.12rem; line-height: 1.72; color: var(--text-dim);
+  max-width: 680px; margin-bottom: 2.3rem;
   animation: fadeInUp 0.8s 0.2s var(--ease) both;
 }
 
@@ -217,793 +163,653 @@ nav {
 
 .btn-primary {
   display: inline-flex; align-items: center; gap: 0.5rem;
-  padding: 0.85rem 2rem;
-  background: var(--cyan);
-  color: var(--bg);
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  border: none; cursor: pointer;
+  padding: 0.85rem 1.9rem; background: var(--cyan); color: var(--bg);
+  font-family: var(--font-mono); font-size: 0.8rem; font-weight: 600;
+  letter-spacing: 0.06em; text-transform: uppercase; border: none; cursor: pointer;
   transition: all 0.3s var(--ease);
 }
-.btn-primary:hover {
-  box-shadow: 0 0 40px rgba(0,240,255,0.3);
-  transform: translateY(-1px);
-  color: var(--bg);
-}
+.btn-primary:hover { box-shadow: 0 0 40px rgba(0,240,255,0.3); transform: translateY(-1px); color: var(--bg); }
 
 .btn-secondary {
   display: inline-flex; align-items: center; gap: 0.5rem;
-  padding: 0.85rem 2rem;
-  background: transparent;
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  border: 1px solid var(--border);
-  cursor: pointer;
-  transition: all 0.3s var(--ease);
+  padding: 0.85rem 1.9rem; background: transparent; color: var(--text);
+  font-family: var(--font-mono); font-size: 0.8rem; font-weight: 500;
+  letter-spacing: 0.06em; text-transform: uppercase;
+  border: 1px solid var(--border); cursor: pointer; transition: all 0.3s var(--ease);
 }
-.btn-secondary:hover {
-  border-color: var(--text-dim);
-  background: rgba(255,255,255,0.03);
-}
+.btn-secondary:hover { border-color: var(--text-dim); background: rgba(255,255,255,0.03); }
 
 .hero-metrics {
-  display: flex; gap: 3rem; margin-top: 4rem;
-  padding-top: 2rem; border-top: 1px solid var(--border);
+  display: flex; gap: 2.8rem; flex-wrap: wrap;
+  margin-top: 3.5rem; padding-top: 2rem; border-top: 1px solid var(--border);
   animation: fadeInUp 0.8s 0.4s var(--ease) both;
 }
-
 .metric { display: flex; flex-direction: column; gap: 0.25rem; }
-.metric-value {
-  font-family: var(--font-mono);
-  font-size: 1.6rem;
-  font-weight: 300;
-  color: var(--text);
-  letter-spacing: -0.02em;
-}
-.metric-label {
-  font-size: 0.75rem;
-  color: var(--text-mute);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
+.metric-value { font-family: var(--font-mono); font-size: 1.55rem; font-weight: 400; color: var(--text); letter-spacing: -0.02em; }
+.metric-value.accent { color: var(--cyan); }
+.metric-label { font-size: 0.72rem; color: var(--text-mute); text-transform: uppercase; letter-spacing: 0.1em; }
 
-@keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(20px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
+@keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
 
-/* ═══════════════════════════════════════════ */
-/*  SECTIONS                                  */
-/* ═══════════════════════════════════════════ */
-section {
-  padding: 6rem 3rem;
-  max-width: 1200px;
-  margin: 0 auto;
-}
+/* SECTIONS */
+section { padding: 5.5rem 3rem; max-width: 1200px; margin: 0 auto; }
 
 .section-label {
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  font-weight: 500;
-  color: var(--cyan-dim);
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  margin-bottom: 1rem;
+  display: block;
+  font-family: var(--font-mono); font-size: 0.7rem; font-weight: 500;
+  color: var(--cyan-dim); letter-spacing: 0.15em; text-transform: uppercase;
+  margin-bottom: 0.85rem;
 }
-
 .section-title {
-  font-family: var(--font-display);
-  font-size: clamp(2rem, 4vw, 3.2rem);
-  font-weight: 400;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  margin-bottom: 1rem;
+  font-family: var(--font-display); font-size: clamp(2rem, 4vw, 3.1rem);
+  font-weight: 400; line-height: 1.15; letter-spacing: -0.02em; margin-bottom: 1rem;
 }
+.section-desc { font-size: 1.02rem; color: var(--text-dim); max-width: 680px; margin-bottom: 2.7rem; }
 
-.section-desc {
-  font-size: 1.05rem;
-  color: var(--text-dim);
-  max-width: 600px;
-  margin-bottom: 3rem;
-}
-
-/* ═══════════════════════════════════════════ */
-/*  PROBLEM / SOLUTION                        */
-/* ═══════════════════════════════════════════ */
+/* PROBLEM / SOLUTION */
 .problem-section {
-  position: relative;
-  padding: 6rem 3rem;
+  position: relative; padding: 5.5rem 3rem;
   background: var(--bg-raised);
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
 }
-
 .problem-grid {
   max-width: 1200px; margin: 0 auto;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4rem;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4rem;
 }
-
 .problem-side h3, .solution-side h3 {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  margin-bottom: 1.5rem;
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono); font-size: 0.72rem; font-weight: 600;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  margin-bottom: 1.4rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--border);
 }
-
 .problem-side h3 { color: var(--red); }
 .solution-side h3 { color: var(--green); }
+.problem-item, .solution-item { padding: 1.15rem 0; border-bottom: 1px solid var(--border); }
+.problem-item h4, .solution-item h4 { font-size: 1rem; font-weight: 600; margin-bottom: 0.4rem; }
+.problem-item p, .solution-item p { font-size: 0.9rem; color: var(--text-dim); line-height: 1.62; }
 
-.problem-item, .solution-item {
-  padding: 1.25rem 0;
-  border-bottom: 1px solid var(--border);
+/* BENCHMARKS TABLE */
+.bench-table {
+  width: 100%; border-collapse: collapse; font-size: 0.88rem;
+  border: 1px solid var(--border); background: var(--bg-raised);
 }
-
-.problem-item h4, .solution-item h4 {
-  font-family: var(--font-body);
-  font-size: 1rem;
-  font-weight: 600;
-  margin-bottom: 0.4rem;
+.bench-table th {
+  font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600;
+  color: var(--text-mute); letter-spacing: 0.1em; text-transform: uppercase;
+  text-align: left; padding: 1rem 1.1rem; border-bottom: 1px solid var(--border);
+  background: rgba(255,255,255,0.02);
 }
-
-.problem-item p, .solution-item p {
-  font-size: 0.9rem;
-  color: var(--text-dim);
-  line-height: 1.6;
+.bench-table td {
+  padding: 1rem 1.1rem; border-bottom: 1px solid var(--border);
+  color: var(--text-dim); vertical-align: middle;
 }
+.bench-table tr.highlight {
+  background: rgba(0,240,255,0.05);
+}
+.bench-table tr.highlight td { color: var(--text); }
+.bench-table tr.deprecated td { opacity: 0.65; }
+.pill {
+  display: inline-block; padding: 0.15rem 0.55rem;
+  font-family: var(--font-mono); font-size: 0.66rem; font-weight: 600;
+  letter-spacing: 0.04em; text-transform: uppercase;
+}
+.pill-green { background: rgba(34,214,138,0.12); color: var(--green); border: 1px solid rgba(34,214,138,0.25); }
+.pill-blue { background: rgba(59,110,255,0.12); color: var(--blue); border: 1px solid rgba(59,110,255,0.25); }
+.pill-red { background: rgba(255,77,106,0.12); color: var(--red); border: 1px solid rgba(255,77,106,0.25); }
+.pill-amber { background: rgba(240,168,48,0.12); color: var(--amber); border: 1px solid rgba(240,168,48,0.25); }
 
-/* ═══════════════════════════════════════════ */
-/*  HOW IT WORKS                              */
-/* ═══════════════════════════════════════════ */
+/* HOW IT WORKS */
 .flow-steps {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 1px;
-  background: var(--border);
-  border: 1px solid var(--border);
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px;
+  background: var(--border); border: 1px solid var(--border);
 }
-
-.flow-step {
-  background: var(--bg);
-  padding: 2rem;
-  position: relative;
-  transition: background 0.4s;
-}
-
-.flow-step:hover {
-  background: var(--bg-card);
-}
-
+.flow-step { background: var(--bg); padding: 1.9rem; transition: background 0.3s; }
+.flow-step:hover { background: var(--bg-card); }
 .flow-step-num {
-  font-family: var(--font-mono);
-  font-size: 0.65rem;
-  color: var(--cyan-dim);
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  margin-bottom: 1.5rem;
+  font-family: var(--font-mono); font-size: 0.65rem; color: var(--cyan-dim);
+  letter-spacing: 0.15em; text-transform: uppercase; margin-bottom: 1.2rem;
 }
-
-.flow-step h4 {
-  font-family: var(--font-display);
-  font-size: 1.35rem;
-  font-weight: 400;
-  margin-bottom: 0.75rem;
-}
-
-.flow-step p {
-  font-size: 0.85rem;
-  color: var(--text-dim);
-  line-height: 1.65;
-}
-
+.flow-step h4 { font-family: var(--font-display); font-size: 1.35rem; font-weight: 400; margin-bottom: 0.7rem; }
+.flow-step p { font-size: 0.85rem; color: var(--text-dim); line-height: 1.65; }
 .flow-step code {
-  display: block;
-  margin-top: 1rem;
-  padding: 0.75rem;
-  background: rgba(0,240,255,0.03);
-  border: 1px solid rgba(0,240,255,0.08);
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  color: var(--cyan);
-  white-space: pre;
-  overflow-x: auto;
+  display: block; margin-top: 1rem; padding: 0.7rem;
+  background: rgba(0,240,255,0.03); border: 1px solid rgba(0,240,255,0.08);
+  font-family: var(--font-mono); font-size: 0.7rem; color: var(--cyan);
+  white-space: pre-wrap; word-break: break-word;
 }
 
-/* ═══════════════════════════════════════════ */
-/*  TECH SPECS                                */
-/* ═══════════════════════════════════════════ */
+/* SPECS */
 .specs-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1px;
-  background: var(--border);
-  border: 1px solid var(--border);
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px;
+  background: var(--border); border: 1px solid var(--border);
 }
-
-.spec-card {
-  background: var(--bg);
-  padding: 2rem;
-}
-
+.spec-card { background: var(--bg); padding: 1.9rem; }
 .spec-card h4 {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 500;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-mute);
-  margin-bottom: 0.6rem;
+  font-family: var(--font-mono); font-size: 0.72rem; font-weight: 500;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-mute); margin-bottom: 0.55rem;
 }
+.spec-card .spec-value { font-family: var(--font-display); font-size: 1.95rem; color: var(--text); margin-bottom: 0.35rem; }
+.spec-card p { font-size: 0.83rem; color: var(--text-dim); }
 
-.spec-card .spec-value {
-  font-family: var(--font-display);
-  font-size: 2rem;
-  color: var(--text);
-  margin-bottom: 0.3rem;
-}
-
-.spec-card p {
-  font-size: 0.82rem;
-  color: var(--text-dim);
-}
-
-/* ═══════════════════════════════════════════ */
-/*  CONTRACTS / DEPLOYMENT                    */
-/* ═══════════════════════════════════════════ */
-.contracts-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.contracts-table th {
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  font-weight: 500;
-  color: var(--text-mute);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  text-align: left;
-  padding: 1rem 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.contracts-table td {
-  padding: 1.1rem 0;
-  border-bottom: 1px solid var(--border);
-  vertical-align: middle;
-}
-
-.contracts-table .addr {
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  color: var(--cyan);
-}
-
-.contracts-table .chain {
-  display: inline-flex; align-items: center; gap: 0.4rem;
-  font-size: 0.85rem;
-}
-
-.chain-dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  background: var(--green);
-  box-shadow: 0 0 6px var(--green);
-}
-
-/* ═══════════════════════════════════════════ */
-/*  SECURITY / AUDIT                          */
-/* ═══════════════════════════════════════════ */
-.audit-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2rem;
-}
-
+/* AUDIT POSTMORTEM */
+.audit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
 .audit-card {
-  padding: 2rem;
-  border: 1px solid var(--border);
-  background: var(--bg-card);
+  padding: 1.75rem; border: 1px solid var(--border); background: var(--bg-card);
   transition: border-color 0.3s;
 }
-
-.audit-card:hover { border-color: rgba(255,255,255,0.12); }
-
-.audit-card h4 {
-  font-size: 1rem;
-  font-weight: 600;
-  margin-bottom: 0.5rem;
-}
-
-.audit-card p {
-  font-size: 0.88rem;
-  color: var(--text-dim);
-  line-height: 1.6;
-}
-
+.audit-card:hover { border-color: rgba(255,255,255,0.14); }
+.audit-card h4 { font-size: 1rem; font-weight: 600; margin-bottom: 0.45rem; }
+.audit-card p { font-size: 0.86rem; color: var(--text-dim); line-height: 1.6; }
 .audit-badge {
-  display: inline-block;
-  padding: 0.2rem 0.6rem;
-  font-family: var(--font-mono);
-  font-size: 0.65rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  margin-bottom: 0.75rem;
+  display: inline-block; padding: 0.2rem 0.55rem;
+  font-family: var(--font-mono); font-size: 0.64rem; font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 0.7rem;
 }
-.badge-resolved { background: rgba(34,214,138,0.1); color: var(--green); border: 1px solid rgba(34,214,138,0.2); }
-.badge-mitigated { background: rgba(59,110,255,0.1); color: var(--blue); border: 1px solid rgba(59,110,255,0.2); }
+.badge-resolved { background: rgba(34,214,138,0.1); color: var(--green); border: 1px solid rgba(34,214,138,0.22); }
+.badge-critical { background: rgba(255,77,106,0.1); color: var(--red); border: 1px solid rgba(255,77,106,0.22); }
 
-/* ═══════════════════════════════════════════ */
-/*  CTA                                       */
-/* ═══════════════════════════════════════════ */
-.cta-section {
-  text-align: center;
-  padding: 8rem 3rem;
-  position: relative;
+/* DEPLOYMENT TABLE */
+.contracts-table { width: 100%; border-collapse: collapse; }
+.contracts-table th {
+  font-family: var(--font-mono); font-size: 0.68rem; font-weight: 500;
+  color: var(--text-mute); letter-spacing: 0.12em; text-transform: uppercase;
+  text-align: left; padding: 0.9rem 0.6rem; border-bottom: 1px solid var(--border);
 }
-
-.cta-section .section-title {
-  max-width: 700px; margin: 0 auto 1rem;
+.contracts-table td {
+  padding: 1rem 0.6rem; border-bottom: 1px solid var(--border);
+  vertical-align: middle; font-size: 0.88rem;
 }
+.contracts-table .addr { font-family: var(--font-mono); font-size: 0.8rem; color: var(--cyan); }
+.contracts-table .chain { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.84rem; }
+.chain-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 6px var(--green); }
+.chain-dot.amber { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+.chain-dot.red { background: var(--red); box-shadow: 0 0 6px var(--red); }
 
-.cta-section .section-desc {
-  max-width: 500px; margin: 0 auto 2.5rem;
+.notice-box {
+  margin-top: 2rem; padding: 1.25rem 1.5rem;
+  background: rgba(240,168,48,0.06);
+  border: 1px solid rgba(240,168,48,0.22);
+  font-size: 0.88rem; color: var(--text-dim);
 }
+.notice-box strong { color: var(--amber); }
 
+/* CTA & FOOTER */
+.cta-section { text-align: center; padding: 7rem 3rem; position: relative; }
+.cta-section .section-title { max-width: 700px; margin: 0 auto 1rem; }
+.cta-section .section-desc { max-width: 560px; margin: 0 auto 2.3rem; }
 .cta-glow {
-  position: absolute;
-  top: 50%; left: 50%; transform: translate(-50%, -50%);
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
   width: 600px; height: 400px;
   background: radial-gradient(ellipse, rgba(0,240,255,0.04) 0%, transparent 70%);
   pointer-events: none;
 }
 
-/* ═══════════════════════════════════════════ */
-/*  FOOTER                                    */
-/* ═══════════════════════════════════════════ */
 footer {
-  padding: 3rem;
-  border-top: 1px solid var(--border);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  max-width: 1200px;
-  margin: 0 auto;
+  padding: 2.8rem 3rem; border-top: 1px solid var(--border);
+  display: flex; justify-content: space-between; align-items: center;
+  max-width: 1200px; margin: 0 auto;
 }
+footer .footer-left { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-mute); }
+footer .footer-links { display: flex; gap: 1.8rem; list-style: none; flex-wrap: wrap; }
+footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 
-footer .footer-left {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--text-mute);
-}
+#lattice-canvas { position: absolute; inset: 0; opacity: 0.35; }
 
-footer .footer-links {
-  display: flex; gap: 2rem; list-style: none;
-}
+.reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.65s var(--ease), transform 0.65s var(--ease); }
+.reveal.visible { opacity: 1; transform: translateY(0); }
 
-footer .footer-links a {
-  font-size: 0.8rem;
-  color: var(--text-dim);
-}
-
-/* ═══════════════════════════════════════════ */
-/*  LATTICE CANVAS                            */
-/* ═══════════════════════════════════════════ */
-#lattice-canvas {
-  position: absolute; inset: 0;
-  opacity: 0.35;
-}
-
-/* ═══════════════════════════════════════════ */
-/*  RESPONSIVE                                */
-/* ═══════════════════════════════════════════ */
 @media (max-width: 900px) {
   nav { padding: 1rem 1.5rem; }
   .nav-links { display: none; }
   .hero { padding: 7rem 1.5rem 3rem; min-height: auto; }
-  .hero h1 { font-size: clamp(2.2rem, 8vw, 3.5rem); }
-  .hero-sub { font-size: 1rem; }
-  .hero-metrics { flex-wrap: wrap; gap: 1.5rem; }
   section, .problem-section { padding: 4rem 1.5rem; }
-  .problem-grid { grid-template-columns: 1fr; gap: 3rem; }
-  .flow-steps { grid-template-columns: 1fr 1fr; }
-  .specs-grid { grid-template-columns: 1fr 1fr; }
-  .audit-grid { grid-template-columns: 1fr; }
-  .cta-section { padding: 5rem 1.5rem; }
-  footer { flex-direction: column; gap: 1.5rem; text-align: center; padding: 2rem 1.5rem; }
+  .problem-grid, .audit-grid { grid-template-columns: 1fr; gap: 2rem; }
+  .flow-steps, .specs-grid { grid-template-columns: 1fr 1fr; }
+  footer { flex-direction: column; gap: 1.2rem; text-align: center; }
 }
-
 @media (max-width: 600px) {
-  nav { padding: 0.8rem 1rem; }
-  .nav-logo { font-size: 0.9rem; }
-  .nav-cta { padding: 0.45rem 1rem; font-size: 0.7rem; }
-
-  .hero { padding: 5.5rem 1.25rem 2.5rem; }
-  .hero h1 { font-size: 2rem; margin-bottom: 1rem; }
-  .hero-sub { font-size: 0.92rem; margin-bottom: 1.5rem; }
-  .hero-badge { font-size: 0.65rem; padding: 0.3rem 0.8rem 0.3rem 0.5rem; margin-bottom: 1.5rem; }
+  .flow-steps, .specs-grid { grid-template-columns: 1fr; }
   .hero-actions { flex-direction: column; }
-  .hero-actions .btn-primary,
-  .hero-actions .btn-secondary { width: 100%; justify-content: center; padding: 0.75rem 1.5rem; }
-  .hero-metrics { gap: 0; flex-wrap: wrap; margin-top: 2.5rem; padding-top: 1.5rem; }
-  .metric { width: 50%; padding: 0.5rem 0; }
-  .metric-value { font-size: 1.3rem; }
-  .metric-label { font-size: 0.65rem; }
-
-  section, .problem-section { padding: 3rem 1.25rem; }
-  .section-title { font-size: 1.6rem; }
-  .section-desc { font-size: 0.92rem; margin-bottom: 2rem; }
-
-  .problem-grid { gap: 2rem; }
-  .problem-item, .solution-item { padding: 1rem 0; }
-  .problem-item h4, .solution-item h4 { font-size: 0.92rem; }
-  .problem-item p, .solution-item p { font-size: 0.85rem; }
-
-  .flow-steps { grid-template-columns: 1fr; }
-  .flow-step { padding: 1.5rem 1.25rem; }
-  .flow-step h4 { font-size: 1.15rem; }
-  .flow-step p { font-size: 0.82rem; }
-  .flow-step code { font-size: 0.65rem; padding: 0.6rem; }
-
-  .specs-grid { grid-template-columns: 1fr; }
-  .spec-card { padding: 1.5rem 1.25rem; }
-  .spec-card .spec-value { font-size: 1.6rem; }
-  .spec-card p { font-size: 0.8rem; }
-
-  .audit-card { padding: 1.5rem 1.25rem; }
-  .audit-card h4 { font-size: 0.92rem; }
-  .audit-card p { font-size: 0.82rem; }
-
-  .contracts-table { font-size: 0.78rem; }
-  .contracts-table th { font-size: 0.6rem; padding: 0.75rem 0; }
-  .contracts-table td { padding: 0.85rem 0; }
-  .contracts-table .addr { font-size: 0.65rem; word-break: break-all; }
-
-  .cta-section { padding: 4rem 1.25rem; }
-  .cta-section .section-title { font-size: 1.5rem; }
-  .cta-section > div { flex-direction: column; }
-  .cta-section .btn-primary,
-  .cta-section .btn-secondary { width: 100%; justify-content: center; }
-
-  footer { padding: 1.5rem 1.25rem; }
-  footer .footer-links { gap: 1.2rem; flex-wrap: wrap; justify-content: center; }
-}
-
-/* Scroll reveal */
-.reveal {
-  opacity: 0; transform: translateY(30px);
-  transition: opacity 0.7s var(--ease), transform 0.7s var(--ease);
-}
-.reveal.visible {
-  opacity: 1; transform: translateY(0);
+  .hero-actions a { width: 100%; justify-content: center; }
+  .contracts-table .addr { font-size: 0.68rem; word-break: break-all; }
 }
 </style>
 </head>
 
 <body>
 
-<!-- ════════════════ NAVIGATION ════════════════ -->
+<!-- NAVIGATION -->
 <nav>
-  <div class="nav-logo">ZK<span>-</span>ACE</div>
+  <div class="nav-logo">ZK<span>-</span>ACE <span class="nav-ver">v2</span></div>
   <ul class="nav-links">
-    <li><a href="#technology">Technology</a></li>
-    <li><a href="#how-it-works">How It Works</a></li>
-    <li><a href="#specs">Specs</a></li>
-    <li><a href="#security">Security</a></li>
-    <li><a href="#deployment">Deployment</a></li>
+    <li><a href="#benchmarks">Benchmarks</a></li>
+    <li><a href="#how-it-works">Architecture</a></li>
+    <li><a href="/verification.html">Formal Proofs</a></li>
+    <li><a href="#audit">v1→v2 Audit</a></li>
+    <li><a href="#deployment">Contracts</a></li>
     <li><a href="/faq.html">FAQ</a></li>
+    <li><a href="/md.html">Guide</a></li>
   </ul>
-  <a href="https://zkace-vault.vercel.app" class="nav-cta">Launch App</a>
+  <a href="https://vault.zkace.io" class="nav-cta">Vault Preview</a>
 </nav>
 
-<!-- ════════════════ HERO ════════════════ -->
+<!-- HERO -->
 <section class="hero">
   <canvas id="lattice-canvas" class="hero-canvas"></canvas>
   <div class="hero-gradient"></div>
   <div class="hero-gradient-2"></div>
 
   <div class="hero-content">
-    <div class="hero-badge">Live on Arbitrum, Base, Optimism &amp; Polygon</div>
-    <h1>Quantum-resistant<br>wallets for the <em>EVM</em></h1>
+    <div class="hero-badge">ZK-ACE v2 · Preview Only (Mainnet Deploy Pending · Pre-Audit) · Deposits Disabled</div>
+    <h1>Post-quantum<br>modular wallets for <em>EVM</em></h1>
     <p class="hero-sub">
-      ZK-ACE replaces ECDSA signatures with identity-bound zero-knowledge proofs.
-      No private keys. No elliptic curves. Your identity is proven in zero knowledge &mdash;
-      secure against both classical and quantum adversaries.
+      ZK-ACE v2 is a formally verified modular ERC-4337 v0.7 smart account verified across
+      <strong>37 Lean 4 theorems</strong> (0&nbsp;<code>sorry</code>, 0&nbsp;custom axioms) and
+      <strong>20 Halmos Z3 Cancun bytecode proofs</strong>. By default it verifies stateless hash-based
+      <strong>SPHINCS⁻ C7</strong> (ERC-7913, NIST PQ Category 1) in <strong>~106k gas</strong>
+      (<strong>258,913 gas</strong> fork EntryPoint v0.7 <code>handleOps</code>, 3.7 KB), with optional
+      <strong>2-of-2 Hybrid Hardware Guardian</strong> (EIP-712 typed signing + 48-hour Quantum Sunset &amp; <code>authEpoch</code> replay immunity) and
+      48-hour timelocked upgrades to <strong>True-ZK STARK v2</strong> or future EIP PQ precompiles.
+      <strong>All mainnet networks are currently preview-only; do not send real funds.</strong>
     </p>
     <div class="hero-actions">
-      <a href="#how-it-works" class="btn-primary">How It Works &darr;</a>
-      <a href="https://arxiv.org/abs/2603.07974" class="btn-secondary" target="_blank">Read the Paper &nearr;</a>
+      <a href="https://vault.zkace.io" class="btn-primary">Open Vault Preview &nearr;</a>
+      <a href="/verification.html" class="btn-secondary">Formal Proofs (Lean 4 + Halmos) &nearr;</a>
+      <a href="#audit" class="btn-secondary">Read v1→v2 Audit &darr;</a>
+      <a href="https://arxiv.org/abs/2603.07974" class="btn-secondary" target="_blank">Paper (arXiv) &nearr;</a>
     </div>
 
     <div class="hero-metrics">
       <div class="metric">
-        <span class="metric-value">STARK</span>
-        <span class="metric-label">Hash-Only Proofs</span>
+        <span class="metric-value accent">37 + 15</span>
+        <span class="metric-label">Lean 4 + Halmos Proofs (0 Axioms)</span>
       </div>
       <div class="metric">
-        <span class="metric-value">0</span>
-        <span class="metric-label">Elliptic Curves Used</span>
+        <span class="metric-value">258,913</span>
+        <span class="metric-label">Fork EntryPoint v0.7 Gas</span>
       </div>
       <div class="metric">
-        <span class="metric-value">~$0.20</span>
-        <span class="metric-label">Per Transaction</span>
+        <span class="metric-value">3,704 B</span>
+        <span class="metric-label">Signature Size (23&times; smaller)</span>
       </div>
       <div class="metric">
-        <span class="metric-value">44 KB</span>
-        <span class="metric-label">Proof Size</span>
+        <span class="metric-value">2-of-2</span>
+        <span class="metric-label">Optional HW Guardian + Sunset</span>
       </div>
     </div>
   </div>
 </section>
 
-<!-- ════════════════ PROBLEM / SOLUTION ════════════════ -->
+<!-- PROBLEM / SOLUTION -->
 <div class="problem-section" id="technology">
   <div class="problem-grid">
     <div class="problem-side reveal">
       <h3>The Problem</h3>
       <div class="problem-item">
-        <h4>ECDSA is quantum-vulnerable</h4>
-        <p>Every EVM wallet relies on elliptic curve signatures. Shor's algorithm on a fault-tolerant quantum computer breaks them completely. Your funds, your NFTs, your DeFi positions &mdash; all at risk.</p>
+        <h4>ECDSA breaks completely under Shor's algorithm</h4>
+        <p>Every standard EOA and ECDSA smart account exposes its public key on-chain on its first outgoing transaction. A cryptographically relevant quantum computer recovers the private key in polynomial time.</p>
       </div>
       <div class="problem-item">
-        <h4>Post-quantum signatures are too large</h4>
-        <p>NIST-standardized PQ signatures (ML-DSA, Falcon) are 2&ndash;5 KB per transaction. On rollups where calldata is the bottleneck, this is a 30&ndash;40x increase in authorization data.</p>
+        <h4>Naive EVM post-quantum schemes are slow or rigid</h4>
+        <p>Solidity lattice verifiers (ML-DSA-44 at ~1.23M gas, ETHFALCON at ~1.4&ndash;1.8M gas) and STARK verifiers (~3.9M&ndash;10.5M gas) are expensive per transaction. Worse, immutable account verifiers force users to migrate funds whenever better cryptography or native EIP precompiles ship.</p>
       </div>
       <div class="problem-item">
-        <h4>Migration requires new chains</h4>
-        <p>Existing quantum-resistant projects require abandoning the EVM ecosystem. Users must bridge assets to new L1s, learn new tooling, and trust untested infrastructure.</p>
+        <h4>v1 STARK prototypes hid catastrophic bugs</h4>
+        <p>Our internal review of ZK-ACE v1 exposed a non-blinded trace leaking private keys after a single transaction, a <code>uint64</code> CRT proof forgery, an unverified FRI root, 64-bit PQ secret entropy, and reverting validation that broke ERC-4337 bundlers.</p>
       </div>
     </div>
 
     <div class="solution-side reveal">
-      <h3>The ZK-ACE Solution</h3>
+      <h3>The ZK-ACE v2 Architecture</h3>
       <div class="solution-item">
-        <h4>Zero-knowledge authorization</h4>
-        <p>Instead of signing transactions, you prove in zero knowledge that you know a secret consistent with an on-chain identity commitment. No signature object ever touches the chain.</p>
+        <h4>SPHINCS⁻ C7 default: ~106k gas, formally verified in Lean 4</h4>
+        <p>Built on the Ethereum Foundation PQ team's WOTS+C / FORS+C parameter set (<code>n=16, h=24, d=2, a=16, k=8, w=8</code>, NIST PQ Category 1 &mdash; 128-bit classical / 64-bit Grover query depth matching FIPS 205 SLH-DSA-128 &amp; AES-128). Disjoint <code>H_msg</code> protocol domains prevent ERC-7913 oracle confusion at zero extra gas, verifying in <strong>258,913 gas</strong> end-to-end through EntryPoint v0.7 and backed by <a href="/verification.html">42 Lean 4 theorems (0 custom axioms) + 20 Halmos Z3 bytecode proofs</a>, M-of-N PQ multisig/social recovery, and zero-network air-gapped offline signing.</p>
       </div>
       <div class="solution-item">
-        <h4>Stateless hash-only proofs</h4>
-        <p>A single STARK proof replaces the entire signature. Hash-only cryptography &mdash; no elliptic curves, no pairings, no trusted setup, nothing for Shor's algorithm to attack. Unlike lattice or one-time signatures, STARK proofs are stateless: the same identity works forever with no key exhaustion risk.</p>
+        <h4>Optional 2-of-2 EIP-712 Hardware Guardian + 48h Quantum Sunset</h4>
+        <p>Protect against both browser/OS malware <em>and</em> future quantum computers simultaneously: pair your PQ root with a Ledger/hardware wallet signing human-readable <strong>EIP-712</strong> typed data (requiring <strong>both</strong> signatures on-chain), and sunset back to Pure PQ (<code>guardian = address(0)</code>) via a 48-hour timelock whenever quantum risk materializes. A monotonic <code>authEpoch</code> automatically invalidates every prior-epoch PQ signature on sunset or explicit <code>invalidateSignatures()</code>.</p>
       </div>
       <div class="solution-item">
-        <h4>Drop-in ERC-4337 module</h4>
-        <p>Works on every EVM chain today. No protocol changes. No new L1. Deploy a vault on Arbitrum, Base, Optimism, or Ethereum mainnet via a single factory call.</p>
+        <h4>Modular 48h <code>IPqValidator</code> upgrades + Universal CREATE2</h4>
+        <p>Swap seamlessly between SPHINCS⁻ C7, our repaired 128-row CSPRNG-blinded <strong>True-ZK STARK v2</strong>, or future Ethereum PQ precompiles on the exact same universal CREATE2 address across Ethereum, Arbitrum, Base, and Optimism. Supports arbitrary DeFi <code>execute()</code> calls and non-reverting ERC-4337 v0.7 bundler estimation.</p>
       </div>
     </div>
   </div>
 </div>
 
-<!-- ════════════════ HOW IT WORKS ════════════════ -->
+<!-- 2026 PQ EVM BENCHMARKS -->
+<section id="benchmarks">
+  <span class="section-label">2026 Post-Quantum EVM Benchmarks</span>
+  <h2 class="section-title">Fastest hash-based verification on EVM</h2>
+  <p class="section-desc">Honest apples-to-apples comparison of post-quantum authorization schemes verifiable on today's EVM without hard forks or custom precompiles.</p>
+
+  <div style="overflow-x:auto;-webkit-overflow-scrolling:touch">
+    <table class="bench-table reveal">
+      <thead>
+        <tr>
+          <th>Scheme</th>
+          <th>Hardness Assumption</th>
+          <th>Verify Gas</th>
+          <th>Full handleOps</th>
+          <th>Payload Size</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="highlight">
+          <td><strong>ZK-ACE v2 · SPHINCS⁻ C7</strong> (ERC-7913 · Lean 4 + Halmos)</td>
+          <td>Hash-only (Keccak-256 · NIST Cat-1 PQ)</td>
+          <td><strong>~106k</strong></td>
+          <td><strong>258,913</strong> (fork)</td>
+          <td><strong>3,704 B</strong> (+65 B hybrid)</td>
+          <td><span class="pill pill-amber">Preview · Formally Verified</span></td>
+        </tr>
+        <tr>
+          <td>SPHINCS⁻ C13 (Verity / Lean 4 verified)</td>
+          <td>Hash-only (Keccak-256 · NIST Cat-1 PQ)</td>
+          <td>~105k&ndash;127k</td>
+          <td>~265k&ndash;290k</td>
+          <td>3,688&ndash;3,704 B</td>
+          <td><span class="pill pill-green">EF PQ Reference</span></td>
+        </tr>
+        <tr>
+          <td>Fireblocks ML-DSA-44 (FIPS 204, Solidity)</td>
+          <td>Lattice (Module-LWE)</td>
+          <td>1,230,000</td>
+          <td>~1.40M+</td>
+          <td>2,420 B</td>
+          <td><span class="pill pill-amber">Lattice SOTA (No Precompile)</span></td>
+        </tr>
+        <tr>
+          <td>ZKnox ETHFALCON / EPERVIER (Solidity)</td>
+          <td>Lattice (NTRU)</td>
+          <td>~1.8M / ~1.9M</td>
+          <td>~2.0M+</td>
+          <td>666 B / 2,202 B</td>
+          <td><span class="pill pill-amber">Lattice Alt (EIP-8052 Future)</span></td>
+        </tr>
+        <tr>
+          <td><strong>ZK-ACE v2 · True-ZK STARK</strong></td>
+          <td>Hash-only (128-row Blinded Poseidon2 + Keccak)</td>
+          <td>3,925,716</td>
+          <td>~4.35M steady / 6.14M deploy</td>
+          <td>~24.4&ndash;24.6 KB</td>
+          <td><span class="pill pill-blue">Optional Module</span></td>
+        </tr>
+        <tr>
+          <td>PSE WHIR (KoalaBear ext4, Solidity)</td>
+          <td>Hash-only PCS (100-bit Johnson / 80-bit)</td>
+          <td>5,646,080 / 975,202</td>
+          <td>~5.8M / ~1.15M</td>
+          <td>~10&ndash;35 KB</td>
+          <td><span class="pill pill-amber">Research PCS</span></td>
+        </tr>
+        <tr>
+          <td>Legacy ECDSA (secp256k1)</td>
+          <td>Elliptic Curve DLP (<strong>Broken by Shor</strong>)</td>
+          <td>~3,000</td>
+          <td>~95,000</td>
+          <td>65 B</td>
+          <td><span class="pill pill-red">Quantum Vulnerable</span></td>
+        </tr>
+        <tr class="deprecated">
+          <td>ZK-ACE v1 (DEPRECATED)</td>
+          <td>Broken non-ZK 32-row STARK + CRT bug</td>
+          <td>10,460,000</td>
+          <td>11.45M&ndash;12.50M</td>
+          <td>85,248 B</td>
+          <td><span class="pill pill-red">Unsafe · Retired</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ARCHITECTURE / HOW IT WORKS -->
 <section id="how-it-works">
-  <span class="section-label">How It Works</span>
-  <h2 class="section-title">Four steps to quantum resistance</h2>
-  <p class="section-desc">From identity creation to authorized transaction, the entire flow uses zero-knowledge proofs with no classical signing keys.</p>
+  <span class="section-label">Architecture</span>
+  <h2 class="section-title">Four steps, zero elliptic curves</h2>
+  <p class="section-desc">All key derivation, signing, and proving execute inside an isolated browser Web Worker and are zeroized on lock.</p>
 
   <div class="flow-steps reveal">
     <div class="flow-step">
       <div class="flow-step-num">Step 01</div>
-      <h4>Generate Identity</h4>
-      <p>Derive your identity secret from a 24-word recovery phrase via PBKDF2. Compute your identity commitment: a cryptographic hash anchored on-chain.</p>
-      <code>IDcom = Hash(REV, salt, chainId)</code>
+      <h4>Derive PQ Root</h4>
+      <p>Your 24-word BIP-39 phrase runs through PBKDF2-SHA512 (600k iterations) inside a Web Worker to derive a 512-bit SPHINCS⁻ C7 seed (and 256-bit STARK v2 secret) and a 32-byte commitment fitting in 1 storage slot.</p>
+      <code>idCom = bytes32(pk_seed[0..16] || pk_root[0..16])</code>
     </div>
     <div class="flow-step">
       <div class="flow-step-num">Step 02</div>
-      <h4>Deploy Vault</h4>
-      <p>Call the factory contract with your IDcom. You get a deterministic ERC-4337 smart wallet address &mdash; works the same on every EVM chain.</p>
-      <code>factory.createAccount(IDcom, 0)</code>
+      <h4>One Address, Every Verified Chain</h4>
+      <p>Once v2 contracts are deployed and bytecode-verified on a chain, the universal CREATE2 factory yields the same counterfactual address across Ethereum, Arbitrum, Base, and Optimism. On preview-only networks, deposit addresses and QR codes stay disabled.</p>
+      <code>factoryV2.getDefaultAddress(idCom, 0)</code>
     </div>
     <div class="flow-step">
       <div class="flow-step-num">Step 03</div>
-      <h4>Prove Authorization</h4>
-      <p>To authorize a transaction, generate a STARK proof that you know the REV matching the on-chain IDcom. The proof uses only Keccak256 hashing &mdash; no elliptic curves anywhere. Binds to the specific transaction, chain, and nonce.</p>
-      <code>proof = STARK.prove(REV, tx, nonce)</code>
+      <h4>Epoch- &amp; Domain-Bound Auth</h4>
+      <p>For each ERC-4337 v0.7 UserOp (or EIP-1271 signature), the worker binds <code>address(this)</code>, <code>guardian</code>, <code>authEpoch</code>, <code>block.chainid</code>, <code>zkNonce</code>, and <code>userOpHash</code> under disjoint <code>H_msg</code> protocol tags.</p>
+      <code>pqMsg = keccak256("ZK-ACE:ACCOUNT-OP:v2", account, guardian, authEpoch, userOpHash)</code>
     </div>
     <div class="flow-step">
       <div class="flow-step-num">Step 04</div>
-      <h4>Execute On-Chain</h4>
-      <p>The smart contract verifies the STARK proof using native EVM keccak256 and Goldilocks field arithmetic. Checks TxHash, domain, and Merkle commitments, advances the nonce, and executes your transaction.</p>
-      <code>verifier.verifyProof(proof, inputs)</code>
+      <h4>Verify &amp; Upgrade</h4>
+      <p><code>ZkAceAccountV2</code> verifies via its active <code>IPqValidator</code> (~106k gas), optionally verifies EIP-712 hardware cosigning, increments <code>zkNonce</code>, and executes. Rotate keys, bump <code>authEpoch</code>, or swap validators anytime.</p>
+      <code>validator.verify(idCom, pqMsg, zkNonce, chainId, sig)</code>
     </div>
   </div>
 </section>
 
-<!-- ════════════════ SPECS ════════════════ -->
+<!-- SPECS -->
 <section id="specs">
   <span class="section-label">Technical Specifications</span>
-  <h2 class="section-title">Built for production</h2>
-  <p class="section-desc">Every component is implemented, tested, hardened, and deployed. Not a whitepaper &mdash; a working system.</p>
+  <h2 class="section-title">Engineered from first principles</h2>
+  <p class="section-desc">Mechanically verified across <a href="/verification.html">42 Lean 4 theorems (0 custom axioms) + 25-check Source Sync Gate + 20 Halmos Z3 Cancun bytecode proofs</a>, plus 36 Rust/Signer/WASM tests, 114 Foundry differential, M-of-N multisig &amp; 128k-call stateful v2 invariant tests, SDK &amp; Vault security tests, and live EntryPoint v0.7 Arbitrum One fork transactions.</p>
 
   <div class="specs-grid reveal">
     <div class="spec-card">
-      <h4>Proof System</h4>
-      <div class="spec-value">STARK</div>
-      <p>FRI-based (Winterfell). Hash-only &mdash; zero elliptic curves. Keccak256 for Merkle trees and Fiat-Shamir. No trusted setup. Fully post-quantum.</p>
+      <h4>Default Validator</h4>
+      <div class="spec-value">SPHINCS⁻ C7</div>
+      <p>Pure Keccak-256 WOTS+C / FORS+C (<code>n=16, h=24, d=2, a=16, k=8, w=8, l=43</code>, NIST Cat-1 PQ). Dedicated zeroized <code>sk_prf</code>, disjoint <code>H_msg</code> protocol tags, 141 KB WASM, ERC-7913 compliant.</p>
     </div>
     <div class="spec-card">
-      <h4>Field</h4>
-      <div class="spec-value">Goldilocks</div>
-      <p>p = 2<sup>64</sup> &minus; 2<sup>32</sup> + 1. Native 64-bit arithmetic. EVM verification via mulmod/addmod opcodes (8 gas each).</p>
+      <h4>Formal Verification</h4>
+      <div class="spec-value">Lean 4 + Halmos</div>
+      <p><a href="/verification.html">42 Lean 4.36.0 theorems</a> (0 <code>sorry</code>, 0 custom axioms) + 25-check Source Sync Gate + 20/20 Halmos Z3 bytecode proofs (incl. M-of-N <code>PqMultisigValidator</code>) + 128k-call stateful v2 invariant fuzzing.</p>
     </div>
     <div class="spec-card">
-      <h4>Hash Function</h4>
-      <div class="spec-value">Keccak256</div>
-      <p>Same hash as the EVM KECCAK256 opcode (30 gas). Merkle verification is native. Quantum-secure as a symmetric primitive (128-bit post-quantum).</p>
+      <h4>Custody Modes</h4>
+      <div class="spec-value">Pure PQ &amp; 2-of-2</div>
+      <p>Choose Pure Post-Quantum or 2-of-2 Hybrid (SPHINCS⁻ C7 + human-readable <strong>EIP-712</strong> Hardware ECDSA via EIP-1193), with 48-hour Quantum Sunset back to <code>guardian = address(0)</code> and instant <code>invalidateSignatures()</code>.</p>
     </div>
     <div class="spec-card">
-      <h4>Proof Size</h4>
-      <div class="spec-value">43.8 KB</div>
-      <p>44 FRI queries, blowup factor 8, quadratic extension field. 132-bit soundness with 20-bit grinding. Compact for a transparent proof system.</p>
+      <h4>Optional ZK Module</h4>
+      <div class="spec-value">STARK v2</div>
+      <p>128-row trace (32 Poseidon2 + 96 CSPRNG blinding rows), full 256-bit secret, 36 queries (floor &ge; 28 unique), 20-bit PoW, 64 KiB DoS cap, radix-4 FRI folding (~24.4 KB, 3.93M gas).</p>
     </div>
     <div class="spec-card">
-      <h4>Verification Cost</h4>
-      <div class="spec-value">~$0.20</div>
-      <p>5.6M gas on Arbitrum One with full algebraic verification (Fiat-Shamir + OOD constraints + DEEP composition + Merkle + remainder). The only deployed PQ verification on any EVM chain.</p>
+      <h4>Recovery &amp; Vault Hardening</h4>
+      <div class="spec-value">48h Timelocks</div>
+      <p>Three 48-hour timelocks (Rotation, Validator Upgrade, Guardian / Quantum Sunset), self-brick guards, <code>invalidateSignatures()</code> while paused, strict vault CSP, zero <code>innerHTML</code>, zero external vault fonts, 15m idle auto-lock.</p>
     </div>
     <div class="spec-card">
-      <h4>Test Coverage</h4>
-      <div class="spec-value">130</div>
-      <p>Tests across Rust (43) and Solidity (87) including STARK E2E with real proofs. Circuit soundness, field arithmetic, Merkle verification, Fiat-Shamir cross-validation, replay prevention.</p>
+      <h4>Audit Status</h4>
+      <div class="spec-value">Pre-Audit</div>
+      <p>Mechanically verified in Lean 4 &amp; Halmos with all internal v1 &amp; v2 adversarial audit findings fixed and regression-tested, but ZK-ACE v2 has not yet undergone an independent third-party audit.</p>
     </div>
   </div>
 </section>
 
-<!-- ════════════════ SECURITY ════════════════ -->
-<section id="security">
-  <span class="section-label">Security</span>
-  <h2 class="section-title">Security by design</h2>
-  <p class="section-desc">Every layer of the system is built to withstand both classical and quantum adversaries.</p>
+<!-- V1 -> V2 SECURITY AUDIT & POSTMORTEM -->
+<section id="audit">
+  <span class="section-label">Transparency &amp; Security Postmortem</span>
+  <h2 class="section-title">What we broke in v1 &mdash; and fixed in v2</h2>
+  <p class="section-desc">Before shipping v2, we performed an adversarial review of the original ZK-ACE v1 codebase and reproduced every vulnerability with live exploits. Every single issue below is fixed and regression-tested in v2.</p>
 
   <div class="audit-grid reveal">
     <div class="audit-card">
-      <span class="audit-badge badge-resolved">Transparent</span>
-      <h4>No trusted setup</h4>
-      <p>STARKs are fully transparent &mdash; no toxic waste, no MPC ceremony, no trusted third parties. Security depends only on hash functions.</p>
+      <span class="audit-badge badge-critical">Critical v1 Bug · Fixed in v2</span>
+      <h4>1. Non-ZK trace leaked private keys after 1 tx</h4>
+      <p>The original prover did not provide witness privacy. The v2 research prover adds randomized blinding.</p>
     </div>
     <div class="audit-card">
-      <span class="audit-badge badge-resolved">Hash-Only</span>
-      <h4>Fully post-quantum</h4>
-      <p>Keccak256 + Goldilocks field only &mdash; zero elliptic curves, zero pairings. Nothing for Shor's algorithm to attack. 128-bit post-quantum security.</p>
+      <span class="audit-badge badge-critical">Critical v1 Bug · Fixed in v2</span>
+      <h4>2. <code>_writeLE64</code> CRT universal proof forgery</h4>
+      <p>The original verifier did not enforce canonical field encodings. The v2 verifier rejects noncanonical inputs.</p>
     </div>
     <div class="audit-card">
-      <span class="audit-badge badge-resolved">On-Chain</span>
-      <h4>Transaction binding</h4>
-      <p>TxHash recomputed from calldata on-chain &mdash; never trusted from the prover. Domain checked against block.chainid. All public inputs validated as field elements.</p>
+      <span class="audit-badge badge-critical">Critical v1 Bug · Fixed in v2</span>
+      <h4>3. Unverified <code>friRoot</code> &amp; 64-bit PQ secret</h4>
+      <p>The v2 implementation strengthens transcript consistency checks and raises witness entropy.</p>
     </div>
     <div class="audit-card">
-      <span class="audit-badge badge-resolved">Internal</span>
-      <h4>Replay prevention</h4>
-      <p>Monotonic nonce internal to the account contract. Only advances after valid ZK proof through the EntryPoint. No external actor can manipulate it.</p>
+      <span class="audit-badge badge-resolved">High v1 Bugs · Fixed in v2</span>
+      <h4>4. ERC-4337 bundlers, immutable verifier &amp; factory DoS</h4>
+      <p>v1 reverted inside <code>_validateSignature</code> (causing Pimlico <code>AA23</code> failures), reverted on duplicate factory <code>createAccount</code> (front-runnable <code>AA13</code> DoS), and locked <code>verifier</code> as <code>immutable</code>. <strong>v2 fix:</strong> Non-reverting <code>try/catch</code> returning <code>SIG_VALIDATION_FAILED (1)</code>, idempotent CREATE2 factory, and 48h timelocked <code>IPqValidator</code> upgrades.</p>
     </div>
     <div class="audit-card">
-      <span class="audit-badge badge-resolved">Timelocked</span>
-      <h4>Identity recovery</h4>
-      <p>2-step timelock rotation: propose a new identity, wait 48 hours, confirm. Emergency pause halts all operations. Both require valid proof.</p>
+      <span class="audit-badge badge-resolved">High v1 Bugs · Fixed in v2</span>
+      <h4>5. Vault UX &amp; Browser Hardening</h4>
+      <p>v1 froze the browser main thread, displayed ERC-20s that couldn't be sent, rendered plaintext address inside a fake QR box, used <code>window.prompt()</code> for seed rotation, and hardcoded 15M gas. <strong>v2 fix:</strong> Web Worker isolation, zero-<code>innerHTML</code> Canvas QR codes, strict CSP, zero external vault fonts, EIP-712 hardware cosigning, 15m idle auto-lock, 45s clipboard auto-clear, fresh pre-sign on-chain sync, and inline modals with Cancel &amp; <code>invalidateSignatures()</code>.</p>
     </div>
     <div class="audit-card">
-      <span class="audit-badge badge-resolved">Zeroized</span>
-      <h4>Memory safety</h4>
-      <p>Identity secrets are zeroized on drop. No Clone or Debug derive. REV is wiped from memory after proof generation.</p>
+      <span class="audit-badge badge-resolved">Documentation Audit · Fixed in v2</span>
+      <h4>6. Honest benchmarks &amp; zero contradictions</h4>
+      <p>Removed inaccurate claims (&ldquo;500M+ gas ML-DSA&rdquo;, &ldquo;SPHINCS+ is stateful&rdquo;, contradicting multi-chain address statements). All gas figures, signature/proof byte sizes, and pre-audit disclaimers now reflect direct measurements.</p>
     </div>
   </div>
 </section>
 
-<!-- ════════════════ DEPLOYMENT ════════════════ -->
+<!-- DEPLOYMENT / CONTRACTS -->
 <section id="deployment">
-  <span class="section-label">Live Deployment</span>
-  <h2 class="section-title">Verified on four EVM chains</h2>
-  <p class="section-desc">STARK verifier and vault factory deployed on Arbitrum, Base, Optimism, and Polygon with confirmed quantum-resistant transactions.</p>
+  <span class="section-label">Network Readiness &amp; Deterministic Contracts</span>
+  <h2 class="section-title">Mainnet networks are currently Preview Only</h2>
+  <p class="section-desc">ZK-ACE v2 uses Nick's universal CREATE2 deployer (<code>0x4e59b44847b379578588920ca78fbf26c0b4956c</code>) for identical addresses across chains. Read-only RPC checks confirm <code>EntryPoint v0.7</code> and the CREATE2 deployer are live on all four networks, while the v2 factory and validators are <strong>not yet deployed on mainnet</strong>. The vault app fails closed and hides deposit addresses, QR codes, Receive, and Send on every preview-only network.</p>
+
+  <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:2rem">
+    <table class="contracts-table reveal">
+      <thead>
+        <tr>
+          <th>Network</th>
+          <th>Chain ID</th>
+          <th>EntryPoint v0.7 &amp; CREATE2</th>
+          <th>v2 Factory &amp; Validators</th>
+          <th>Vault App Mode</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Arbitrum One</strong></td>
+          <td class="addr">42161</td>
+          <td><span class="chain"><span class="chain-dot"></span> Bytecode Verified</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Not Deployed Yet</span></td>
+          <td><span class="pill pill-red">Preview Only · Deposits Disabled</span></td>
+        </tr>
+        <tr>
+          <td><strong>Base</strong></td>
+          <td class="addr">8453</td>
+          <td><span class="chain"><span class="chain-dot"></span> Bytecode Verified</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Not Deployed Yet</span></td>
+          <td><span class="pill pill-red">Preview Only · Deposits Disabled</span></td>
+        </tr>
+        <tr>
+          <td><strong>OP Mainnet</strong></td>
+          <td class="addr">10</td>
+          <td><span class="chain"><span class="chain-dot"></span> Bytecode Verified</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Not Deployed Yet</span></td>
+          <td><span class="pill pill-red">Preview Only · Deposits Disabled</span></td>
+        </tr>
+        <tr>
+          <td><strong>Ethereum</strong></td>
+          <td class="addr">1</td>
+          <td><span class="chain"><span class="chain-dot"></span> Bytecode Verified</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Not Deployed Yet</span></td>
+          <td><span class="pill pill-red">Preview Only · Deposits Disabled</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 
   <div style="overflow-x:auto;-webkit-overflow-scrolling:touch">
-  <table class="contracts-table reveal">
-    <thead>
-      <tr>
-        <th>Contract</th>
-        <th>Address</th>
-        <th>Network</th>
-        <th>Role</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><strong>StarkVerifier</strong></td>
-        <td class="addr">0xE1B8750ED6Fd835e7D27a1A4F08532BDbFb9F6d4</td>
-        <td><span class="chain"><span class="chain-dot"></span> Arbitrum One</span></td>
-        <td style="color:var(--cyan)">Proof Verification</td>
-      </tr>
-      <tr>
-        <td><strong>Vault Factory</strong></td>
-        <td class="addr">0x5c7D026978Fa2D159dCC0Bb87F25DbaBfE872614</td>
-        <td><span class="chain"><span class="chain-dot"></span> Arbitrum One</span></td>
-        <td>CREATE2 Deployment</td>
-      </tr>
-      <tr>
-        <td><strong>StarkVerifier</strong></td>
-        <td class="addr">0x6DE1A42fD9c1aB4A46D8Af388a212F772513E010</td>
-        <td><span class="chain"><span class="chain-dot"></span> Base</span></td>
-        <td style="color:var(--cyan)">Proof Verification</td>
-      </tr>
-      <tr>
-        <td><strong>Vault Factory</strong></td>
-        <td class="addr">0x01896D39682d9f95c801E286ed5abEB3D7738520</td>
-        <td><span class="chain"><span class="chain-dot"></span> Base</span></td>
-        <td>CREATE2 Deployment</td>
-      </tr>
-      <tr>
-        <td><strong>StarkVerifier</strong></td>
-        <td class="addr">0x6DE1A42fD9c1aB4A46D8Af388a212F772513E010</td>
-        <td><span class="chain"><span class="chain-dot"></span> Optimism</span></td>
-        <td style="color:var(--cyan)">Proof Verification</td>
-      </tr>
-      <tr>
-        <td><strong>Vault Factory</strong></td>
-        <td class="addr">0xc638FdFCb0Ae33d54ecff1A4c6FdaDb52D5654b1</td>
-        <td><span class="chain"><span class="chain-dot"></span> Optimism</span></td>
-        <td>CREATE2 Deployment</td>
-      </tr>
-      <tr>
-        <td><strong>StarkVerifier</strong></td>
-        <td class="addr">0x6DE1A42fD9c1aB4A46D8Af388a212F772513E010</td>
-        <td><span class="chain"><span class="chain-dot"></span> Polygon</span></td>
-        <td style="color:var(--cyan)">Proof Verification</td>
-      </tr>
-      <tr>
-        <td><strong>Vault Factory</strong></td>
-        <td class="addr">0x01896D39682d9f95c801E286ed5abEB3D7738520</td>
-        <td><span class="chain"><span class="chain-dot"></span> Polygon</span></td>
-        <td>CREATE2 Deployment</td>
-      </tr>
-    </tbody>
-  </table>
+    <table class="contracts-table reveal">
+      <thead>
+        <tr>
+          <th>Contract (v2 Planned CREATE2)</th>
+          <th>Target Deterministic Address</th>
+          <th>Expected Runtime Codehash</th>
+          <th>Mainnet Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>SphincsC7Validator</strong> (ERC-7913)</td>
+          <td class="addr">0x5509c61adFE7Fe3af7086a8cc3f62189650E1f09</td>
+          <td class="addr">0x0d6e4cc1...654b5b02</td>
+          <td><span class="chain"><span class="chain-dot red"></span> Pending Mainnet Deploy (Fork-Tested)</span></td>
+        </tr>
+        <tr>
+          <td><strong>StarkVerifierV2</strong></td>
+          <td class="addr">0xC37987EF8ce4C1c76F65AF9E4Ee1bcDF7cC23a6B</td>
+          <td class="addr">0x2692f292...4d85c54</td>
+          <td><span class="chain"><span class="chain-dot red"></span> Pending Mainnet Deploy (Fork-Tested)</span></td>
+        </tr>
+        <tr>
+          <td><strong>ZkAceAccountFactoryV2</strong></td>
+          <td class="addr">0xb50fd0d82bACf10554884Cf83280457629a089C4</td>
+          <td class="addr">0xad70f27c...264cffc</td>
+          <td><span class="chain"><span class="chain-dot red"></span> Pending Mainnet Deploy (Fork-Tested)</span></td>
+        </tr>
+        <tr>
+          <td><strong>EntryPoint v0.7</strong></td>
+          <td class="addr">0x0000000071727De22E5E9d8BAf0edAc6f37da032</td>
+          <td class="addr">0x8db5ff69...582fc58</td>
+          <td><span class="chain"><span class="chain-dot"></span> Live &amp; Verified on All 4 Chains</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="notice-box reveal">
+    <strong>Do Not Send Real Funds Yet &middot; Deprecation Warning (v1 Contracts):</strong>
+    ZK-ACE v2 mainnet contracts have <strong>not yet been deployed</strong>; all four networks above are strictly <strong>Preview Only</strong> and the vault app fails closed (hiding deposit addresses, QR codes, Receive, and Send) until exact runtime bytecode is verified on-chain.
+    Earlier May 2026 v1 contracts (Arbitrum <code>0x7b57...2809</code>, Base <code>0x4EfA...DaB1</code>, Optimism <code>0x85C9...57A8</code>) are <strong>DEPRECATED AND UNSAFE</strong> due to the non-ZK trace leak and CRT verifier bug documented above. ZK-ACE v2 remains <strong>pre-audit</strong> software.
   </div>
 </section>
 
-<!-- ════════════════ CTA ════════════════ -->
+<!-- CTA -->
 <section class="cta-section">
   <div class="cta-glow"></div>
-  <span class="section-label">Get Started</span>
-  <h2 class="section-title" style="font-style:italic">The quantum clock is&nbsp;ticking</h2>
-  <p class="section-desc">Deploy your quantum-resistant vault today. It takes one CLI command and costs less than a penny.</p>
+  <span class="section-label">Explore ZK-ACE v2</span>
+  <h2 class="section-title" style="font-style:italic">Fast enough for today.<br>Safe enough for tomorrow.</h2>
+  <p class="section-desc">Inspect the Rust/WASM SPHINCS⁻ C7 signer &amp; True-ZK STARK v2 prover, read our v1→v2 security postmortem, or test local Web Worker key derivation in the preview-only vault app (deposits disabled until mainnet deployment).</p>
   <div style="display:flex;gap:1rem;justify-content:center;flex-wrap:wrap">
-    <a href="https://arxiv.org/abs/2603.07974" class="btn-primary" target="_blank">Read the Paper</a>
-    <a href="https://github.com/zkace/quantum-resistance" class="btn-secondary" target="_blank">View on GitHub</a>
+    <a href="https://vault.zkace.io" class="btn-primary">Open Vault Preview &nearr;</a>
+    <a href="/verification.html" class="btn-secondary">Formal Verification Proofs</a>
+    <a href="/faq.html" class="btn-secondary">Read FAQ</a>
+    <a href="https://github.com/zkace/quantum-resistance" class="btn-secondary" target="_blank">View on GitHub &nearr;</a>
   </div>
 </section>
 
-<!-- ════════════════ FOOTER ════════════════ -->
+<!-- FOOTER -->
 <footer>
   <div class="footer-left">
-    &copy; 2026 ZK-ACE &middot; Built on <a href="https://arxiv.org/abs/2603.07974" target="_blank">arXiv:2603.07974</a>
+    &copy; 2026 ZK-ACE &middot; Pre-Audit v2 &middot; Research Foundation <a href="https://arxiv.org/abs/2603.07974" target="_blank">arXiv:2603.07974</a>
   </div>
   <ul class="footer-links">
-    <li><a href="https://arbiscan.io/address/0xE1B8750ED6Fd835e7D27a1A4F08532BDbFb9F6d4" target="_blank">Arbiscan</a></li>
+    <li><a href="https://vault.zkace.io">Vault Preview</a></li>
+    <li><a href="/verification.html">Formal Verification</a></li>
+    <li><a href="/faq.html">FAQ</a></li>
+    <li><a href="/md.html">Complete Guide</a></li>
     <li><a href="https://arxiv.org/abs/2603.07974" target="_blank">Paper</a></li>
     <li><a href="https://github.com/zkace/quantum-resistance" target="_blank">GitHub</a></li>
-    <li><a href="/faq.html">FAQ</a></li>
   </ul>
 </footer>
 
-<!-- ════════════════ SCRIPTS ════════════════ -->
 <script>
-// Scroll reveal
 const reveals = document.querySelectorAll('.reveal');
 const observer = new IntersectionObserver((entries) => {
   entries.forEach(e => { if (e.isIntersecting) e.target.classList.add('visible'); });
-}, { threshold: 0.15 });
+}, { threshold: 0.12 });
 reveals.forEach(r => observer.observe(r));
 
-// Lattice visualization
 const canvas = document.getElementById('lattice-canvas');
 const ctx = canvas.getContext('2d');
 let W, H, points = [], mouse = { x: -1000, y: -1000 };
@@ -1011,48 +817,31 @@ let W, H, points = [], mouse = { x: -1000, y: -1000 };
 function resize() {
   W = canvas.width = canvas.offsetWidth;
   H = canvas.height = canvas.offsetHeight;
-  initPoints();
-}
-
-function initPoints() {
   points = [];
-  const spacing = 80;
+  const spacing = 84;
   for (let x = 0; x < W + spacing; x += spacing) {
     for (let y = 0; y < H + spacing; y += spacing) {
-      points.push({
-        ox: x + (Math.random() - 0.5) * 20,
-        oy: y + (Math.random() - 0.5) * 20,
-        x: x, y: y, vx: 0, vy: 0,
-      });
+      points.push({ ox: x + (Math.random() - 0.5) * 18, oy: y + (Math.random() - 0.5) * 18, x, y });
     }
   }
 }
 
 function draw() {
   ctx.clearRect(0, 0, W, H);
-
-  // Update points
   for (const p of points) {
-    const dx = mouse.x - p.ox;
-    const dy = mouse.y - p.oy;
+    const dx = mouse.x - p.ox, dy = mouse.y - p.oy;
     const dist = Math.sqrt(dx * dx + dy * dy);
-    const influence = Math.max(0, 1 - dist / 250);
-
-    p.x += (p.ox + dx * influence * 0.15 - p.x) * 0.08;
-    p.y += (p.oy + dy * influence * 0.15 - p.y) * 0.08;
+    const inf = Math.max(0, 1 - dist / 250);
+    p.x += (p.ox + dx * inf * 0.14 - p.x) * 0.08;
+    p.y += (p.oy + dy * inf * 0.14 - p.y) * 0.08;
   }
-
-  // Draw connections
-  ctx.strokeStyle = 'rgba(0,240,255,0.06)';
   ctx.lineWidth = 0.5;
   for (let i = 0; i < points.length; i++) {
     for (let j = i + 1; j < points.length; j++) {
-      const dx = points[i].x - points[j].x;
-      const dy = points[i].y - points[j].y;
+      const dx = points[i].x - points[j].x, dy = points[i].y - points[j].y;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < 110) {
-        const alpha = (1 - dist / 110) * 0.12;
-        ctx.strokeStyle = `rgba(0,240,255,${alpha})`;
+      if (dist < 115) {
+        ctx.strokeStyle = `rgba(0,240,255,${(1 - dist / 115) * 0.12})`;
         ctx.beginPath();
         ctx.moveTo(points[i].x, points[i].y);
         ctx.lineTo(points[j].x, points[j].y);
@@ -1060,23 +849,16 @@ function draw() {
       }
     }
   }
-
-  // Draw points
   for (const p of points) {
-    const dx = mouse.x - p.x;
-    const dy = mouse.y - p.y;
-    const dist = Math.sqrt(dx * dx + dy * dy);
-    const glow = Math.max(0, 1 - dist / 200);
-
+    const dx = mouse.x - p.x, dy = mouse.y - p.y;
+    const glow = Math.max(0, 1 - Math.sqrt(dx * dx + dy * dy) / 200);
     ctx.beginPath();
     ctx.arc(p.x, p.y, 1.2 + glow * 2, 0, Math.PI * 2);
     ctx.fillStyle = `rgba(0,240,255,${0.15 + glow * 0.5})`;
     ctx.fill();
   }
-
   requestAnimationFrame(draw);
 }
-
 document.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
 window.addEventListener('resize', resize);
 resize();

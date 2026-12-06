@@ -1,81 +1,76 @@
-import type { Hex, Address } from 'viem';
-import type { UserOperation } from './userop.js';
+import type { Address, Hex } from 'viem';
+import { ENTRYPOINT_V07, serializeUserOpV07 } from './encoding.js';
+import type { UserOperationV07 } from './types.js';
 
-/** Configuration for the bundler client. */
 export interface BundlerConfig {
-  /** Bundler RPC endpoint URL (e.g., Pimlico, Alchemy) */
+  /** ERC-4337 v0.7 bundler RPC URL (Pimlico, Alchemy, Alto, Stackup, etc.) */
   url: string;
-  /** Chain ID */
   chainId: bigint;
-  /** EntryPoint address */
-  entryPoint: Address;
+  entryPoint?: Address;
+}
+
+export interface GasEstimateV07 {
+  preVerificationGas: bigint;
+  verificationGasLimit: bigint;
+  callGasLimit: bigint;
 }
 
 /**
- * Bundler client for submitting ZK-ACE UserOperations.
- *
- * Wraps a standard ERC-4337 bundler API (Pimlico, Alchemy, etc.)
- * to route ZK-ACE proofs through the bundler infrastructure.
+ * Standards-compliant ERC-4337 v0.7 Bundler Client (uses unpacked v0.7 RPC format).
  */
 export class ZkAceBundlerClient {
-  private config: BundlerConfig;
+  private readonly url: string;
+  private readonly entryPoint: Address;
 
   constructor(config: BundlerConfig) {
-    this.config = config;
+    this.url = config.url;
+    this.entryPoint = config.entryPoint ?? ENTRYPOINT_V07;
   }
 
-  /** Submit a UserOperation to the bundler. */
-  async submitUserOp(userOp: UserOperation): Promise<Hex> {
-    const response = await fetch(this.config.url, {
+  private async rpc(method: string, params: unknown[]): Promise<any> {
+    const response = await fetch(this.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'eth_sendUserOperation',
-        params: [serializeUserOp(userOp), this.config.entryPoint],
-      }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal: AbortSignal.timeout(15_000),
     });
-
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      throw new Error(`Bundler HTTP ${response.status} (${method}): ${body.slice(0, 140)}`);
+    }
     const result = await response.json();
     if (result.error) {
-      throw new Error(`Bundler error: ${result.error.message}`);
+      throw new Error(`Bundler error (${method}): ${result.error.message || JSON.stringify(result.error)}`);
     }
-    return result.result as Hex;
+    return result.result;
   }
 
-  /** Wait for a UserOperation receipt. */
-  async waitForReceipt(userOpHash: Hex, timeout = 60000): Promise<any> {
+  async estimateUserOperationGas(userOp: UserOperationV07): Promise<GasEstimateV07> {
+    const res = await this.rpc('eth_estimateUserOperationGas', [
+      serializeUserOpV07(userOp),
+      this.entryPoint,
+    ]);
+    return {
+      preVerificationGas: BigInt(res.preVerificationGas),
+      verificationGasLimit: BigInt(res.verificationGasLimit),
+      callGasLimit: BigInt(res.callGasLimit),
+    };
+  }
+
+  async submitUserOp(userOp: UserOperationV07): Promise<Hex> {
+    return (await this.rpc('eth_sendUserOperation', [
+      serializeUserOpV07(userOp),
+      this.entryPoint,
+    ])) as Hex;
+  }
+
+  async waitForReceipt(userOpHash: Hex, timeout = 90_000): Promise<any> {
     const start = Date.now();
     while (Date.now() - start < timeout) {
-      const response = await fetch(this.config.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'eth_getUserOperationReceipt',
-          params: [userOpHash],
-        }),
-      });
-      const result = await response.json();
-      if (result.result) return result.result;
+      const receipt = await this.rpc('eth_getUserOperationReceipt', [userOpHash]);
+      if (receipt) return receipt;
       await new Promise((r) => setTimeout(r, 2000));
     }
     throw new Error('Timeout waiting for UserOperation receipt');
   }
-}
-
-function serializeUserOp(userOp: UserOperation): Record<string, string> {
-  return {
-    sender: userOp.sender,
-    nonce: `0x${userOp.nonce.toString(16)}`,
-    initCode: userOp.initCode,
-    callData: userOp.callData,
-    accountGasLimits: userOp.accountGasLimits,
-    preVerificationGas: `0x${userOp.preVerificationGas.toString(16)}`,
-    gasFees: userOp.gasFees,
-    paymasterAndData: userOp.paymasterAndData,
-    signature: userOp.signature,
-  };
 }

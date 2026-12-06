@@ -1,164 +1,117 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>ZK-ACE FAQ</title><style>:root{--bg:#08080E;--surface:#0F0F18;--amber:#F0A830;--text:#ECEEF4;--text2:#A0A4B8;--border:rgba(255,255,255,0.06);--green:#3DDC84}*{margin:0;padding:0;box-sizing:border-box}html{background:var(--bg);color:var(--text);font-family:"Outfit",system-ui,sans-serif;font-size:15px;line-height:1.7}body{max-width:780px;margin:0 auto;padding:40px 24px 80px}::selection{background:var(--amber);color:var(--bg)}h1{font-family:"Fraunces",Georgia,serif;font-size:2.2rem;font-weight:700;margin:48px 0 8px}h2{font-family:"Fraunces",Georgia,serif;font-size:1.6rem;font-weight:600;margin:48px 0 8px;padding-bottom:8px;border-bottom:1px solid var(--border)}h3{font-size:1.15rem;font-weight:600;margin:28px 0 8px;color:var(--amber)}h4{font-size:1rem;font-weight:600;margin:24px 0 6px}p{margin:8px 0 16px;color:var(--text2)}strong{color:var(--text)}em{color:var(--amber)}a{color:var(--amber);text-decoration:none}a:hover{text-decoration:underline}hr{border:none;border-top:1px solid var(--border);margin:32px 0}code{font-family:"JetBrains Mono",monospace;font-size:0.85em;background:var(--surface);padding:2px 6px;border-radius:4px;color:var(--green)}pre{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px 20px;overflow-x:auto;margin:12px 0 20px}pre code{background:none;padding:0;font-size:0.82rem;color:var(--text2)}table{width:100%;border-collapse:collapse;margin:12px 0 20px;font-size:0.88rem}th{text-align:left;padding:10px 12px;background:var(--surface);border:1px solid var(--border);color:var(--amber);font-weight:600;font-size:0.78rem;text-transform:uppercase}td{padding:10px 12px;border:1px solid var(--border);color:var(--text2)}ul{margin:8px 0 16px;padding-left:24px}li{margin:4px 0;color:var(--text2)}blockquote{border-left:3px solid var(--amber);padding:8px 16px;margin:12px 0 20px;background:var(--surface);border-radius:0 8px 8px 0;color:var(--text2)}@media(max-width:600px){body{padding:20px 16px 60px}h1{font-size:1.6rem}h2{font-size:1.3rem}h3{font-size:1.05rem}table{font-size:0.78rem}th,td{padding:6px 8px}}</style><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet"></head><body><h1>ZK-ACE: Frequently Asked Questions</h1>
-<hr>
-<h2>What ZK-ACE protects and what it doesn't</h2>
-<h3>What exactly does ZK-ACE protect against?</h3>
-<p>ZK-ACE protects the <strong>authorization step</strong> — proving you own a wallet and approving a transaction. In a normal Ethereum wallet, this is done by an ECDSA signature, which a quantum computer can forge by deriving your private key from your public key. ZK-ACE replaces that ECDSA signature with a STARK proof that uses only hash functions. A quantum computer cannot forge this proof.</p>
-<p>Concretely: if a quantum computer exists tomorrow, an attacker could drain every MetaMask wallet that has ever sent a transaction (because the public key is exposed on-chain). They could NOT drain a ZK-ACE vault, because there is no public key to attack — only a hash commitment that reveals nothing useful to Shor's algorithm.</p>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>ZK-ACE v2 — Frequently Asked Questions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#08080E;--surface:#0F0F18;--amber:#F0A830;--cyan:#00F0FF;--text:#ECEEF4;--text2:#A0A4B8;--border:rgba(255,255,255,0.07);--green:#3DDC84;--red:#FF5252}
+*{margin:0;padding:0;box-sizing:border-box}
+html{background:var(--bg);color:var(--text);font-family:"Outfit",system-ui,sans-serif;font-size:15px;line-height:1.7}
+body{max-width:820px;margin:0 auto;padding:36px 24px 80px}
+::selection{background:var(--amber);color:var(--bg)}
+.topnav{display:flex;justify-content:space-between;align-items:center;padding-bottom:18px;border-bottom:1px solid var(--border);margin-bottom:24px;font-size:0.85rem}
+.topnav a{color:var(--cyan);text-decoration:none}
+.topnav a:hover{text-decoration:underline}
+h1{font-family:"Fraunces",Georgia,serif;font-size:2.2rem;font-weight:700;margin:20px 0 8px}
+h2{font-family:"Fraunces",Georgia,serif;font-size:1.55rem;font-weight:600;margin:44px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+h3{font-size:1.12rem;font-weight:600;margin:26px 0 8px;color:var(--amber)}
+p{margin:8px 0 14px;color:var(--text2)}
+strong{color:var(--text)}
+a{color:var(--amber);text-decoration:none}
+a:hover{text-decoration:underline}
+hr{border:none;border-top:1px solid var(--border);margin:28px 0}
+code{font-family:"JetBrains Mono",monospace;font-size:0.84em;background:var(--surface);padding:2px 6px;border-radius:4px;color:var(--green)}
+pre{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px 18px;overflow-x:auto;margin:12px 0 18px}
+pre code{background:none;padding:0;font-size:0.82rem;color:var(--text2)}
+table{width:100%;border-collapse:collapse;margin:12px 0 20px;font-size:0.86rem}
+th{text-align:left;padding:10px 12px;background:var(--surface);border:1px solid var(--border);color:var(--amber);font-weight:600;font-size:0.76rem;text-transform:uppercase}
+td{padding:10px 12px;border:1px solid var(--border);color:var(--text2)}
+ul{margin:8px 0 16px;padding-left:22px}
+li{margin:5px 0;color:var(--text2)}
+blockquote{border-left:3px solid var(--amber);padding:10px 16px;margin:14px 0 22px;background:var(--surface);border-radius:0 8px 8px 0;color:var(--text2)}
+@media(max-width:600px){body{padding:20px 16px 60px}h1{font-size:1.65rem}h2{font-size:1.3rem}table{font-size:0.76rem}th,td{padding:6px 8px}}
+</style>
+</head>
+<body>
+<div class="topnav">
+  <a href="/">&larr; Back to ZK-ACE v2</a>
+  <div><a href="/verification.html" style="margin-right:16px">Formal Proofs</a><a href="/md.html" style="margin-right:16px">Complete Guide</a><a href="https://vault.zkace.io">Vault Preview &nearr;</a></div>
+</div>
+
+<h1>ZK-ACE v2: Frequently Asked Questions</h1>
+<blockquote>
+  <strong>Current Status (Preview Only · Mainnet Deploy Pending · Pre-Audit · Formally Verified):</strong> ZK-ACE v2 replaces the deprecated v1 STARK prototype with a modular ERC-4337 v0.7 smart account backed by <a href="/verification.html"><strong>42 Lean 4 theorems</strong> (0 <code>sorry</code>, 0 custom axioms), a <strong>25-check Source Sync Gate</strong>, and <strong>20 Halmos Z3 Cancun bytecode proofs</strong></a>. It defaults to stateless <strong>SPHINCS⁻ C7</strong> (ERC-7913, NIST PQ Category 1, <strong>~106k gas</strong> verify, <strong>258,913 gas</strong> measured on local Arbitrum fork EntryPoint v0.7 <code>handleOps</code>, 3,704 B), supports <strong>M-of-N Post-Quantum Multisig &amp; Social Recovery</strong> (<code>PqMultisigValidator</code>), <strong>zero-network air-gapped offline signing</strong> (<code>zk-ace-signer</code> + Watch-Only Vault Mode), optional <strong>2-of-2 EIP-712 Hybrid Hardware Guardian</strong> (+ 48-hour Quantum Sunset &amp; <code>authEpoch</code> replay immunity), ERC-7677 paymasters, EIP-1271 signing, EIP-1193/6963/5792 dApp provider, and arbitrary <code>execute()</code>/<code>executeBatch()</code> contract calls, plus an optional repaired <strong>True-ZK STARK v2</strong> module (3.93M gas, ~24.4 KB). <strong>All four mainnet networks (Arbitrum One, Base, OP Mainnet, Ethereum) are currently Preview Only</strong> because v2 contracts have not yet been deployed to mainnet — the vault app verifies contract bytecode by read-only RPC and fails closed. <strong>Do not send real funds.</strong> ZK-ACE v2 remains <strong>pre-audit</strong> software.
+</blockquote>
+
+<h2>1. Threat Model: What ZK-ACE Protects (and Doesn't)</h2>
+
+<h3>What does ZK-ACE v2 protect against?</h3>
+<p>ZK-ACE replaces ECDSA wallet authorization with <strong>pure hash-based post-quantum cryptography</strong>. A standard Ethereum wallet exposes its secp256k1 public key on-chain on its first outgoing transaction; a cryptographically relevant quantum computer running Shor's algorithm can recover that private key in polynomial time. A ZK-ACE v2 vault stores only a 32-byte hash commitment (<code>idCom</code>) on-chain and authorizes ERC-4337 UserOperations using either <strong>SPHINCS⁻ C7</strong> (Keccak-256 WOTS+C/FORS+C, <code>n = 16</code> — <strong>NIST Post-Quantum Category 1</strong>: 128-bit classical / 64-bit Grover query depth matching FIPS 205 SLH-DSA-128 &amp; AES-128, recommended up to ~2<sup>15</sup> signatures before rotation) or <strong>True-ZK STARK v2</strong> (128-row blinded Poseidon2 + Keccak-256 with a 256-bit secret). Neither uses elliptic curves or pairings.</p>
+
 <h3>What does ZK-ACE NOT protect against?</h3>
-<p>ZK-ACE does not protect against quantum threats at the <strong>protocol level</strong>. Specifically:</p>
 <ul>
-<li><strong>Ethereum's consensus layer</strong> still uses BLS signatures for validator attestations. If quantum computers break BLS, the Ethereum network itself could be disrupted (faked blocks, censorship). This is an Ethereum-wide problem, not specific to ZK-ACE, and is being addressed by the EF's leanSig initiative (targeting ~2029).</li>
-<li><strong>L2 sequencers and bridges</strong> may use ECDSA or other quantum-vulnerable keys for their own operations. If the Arbitrum sequencer's key is compromised by a quantum computer, it could reorder or censor transactions — but it could not steal funds from a ZK-ACE vault.</li>
-<li><strong>RPC connections</strong> between your browser and the Arbitrum/Base node use TLS, which currently relies on quantum-vulnerable key exchange (ECDHE). An attacker with a quantum computer could potentially intercept your connection and see your transaction data (amounts, recipients). They could NOT steal your identity secret (REV), because the REV is never transmitted — only the zero-knowledge proof is sent. The industry is migrating TLS to post-quantum key exchange (ML-KEM), and this is independent of ZK-ACE.</li>
-<li><strong>Smart contracts you interact with</strong> (DeFi protocols, NFT markets, etc.) have their own security assumptions. If you send funds from your quantum-safe ZK-ACE vault to a DeFi protocol secured by an ECDSA admin key, those funds are only as safe as that protocol's key management.</li>
+  <li><strong>Ethereum L1 consensus (BLS signatures):</strong> Ethereum's validator layer still relies on BLS until protocol-level leanSig / PQ upgrades ship (~2029+). A quantum break of consensus could disrupt liveness or reorg blocks, though it still could not forge a ZK-ACE vault authorization.</li>
+  <li><strong>L2 sequencers and bridges:</strong> Sequencers can censor or reorder transactions, and third-party bridges/DeFi protocols secured by ECDSA multisigs inherit their own key-management risks.</li>
+  <li><strong>Transport security (TLS) &amp; client compromise:</strong> While RPC providers transition to ML-KEM TLS, secrets never leave your browser's isolated Web Worker — only signed UserOperations are transmitted. However, a compromised browser extension or OS malware can still access active browser memory; never store serious funds in pre-audit browser software.</li>
 </ul>
-<h3>So what's the actual benefit if Ethereum itself isn't quantum-safe yet?</h3>
-<p>Think of it like a fireproof safe in a wooden house. The house might burn down (protocol-level quantum attack), but your safe is the last thing standing. More practically:</p>
-<p>1. <strong>Your wallet authorization is quantum-proof today.</strong> Nobody can forge a transaction from your vault using a quantum computer. This is the most likely attack vector — stealing funds by forging signatures — and it's fully addressed.</p>
-<p>2. <strong>Protocol-level attacks are much harder and less profitable.</strong> Breaking BLS consensus requires sustained quantum computation against a distributed system, not a one-shot theft. An attacker with early quantum capabilities would target the easiest, highest-value targets first: individual wallets with exposed public keys and large balances. ZK-ACE removes your wallet from that target list.</p>
-<p>3. <strong>The protocol will catch up.</strong> Ethereum's PQ roadmap targets 2029 for consensus-layer quantum resistance. ZK-ACE provides wallet-level protection during the 3+ year gap. When the protocol upgrades, ZK-ACE vaults will be on a fully quantum-resistant stack end-to-end.</p>
-<p>4. <strong>Account abstraction makes the transition seamless.</strong> When Ethereum adds PQ signature precompiles, ZK-ACE wallets can upgrade their verification backend without changing the user's address or moving any funds. The vault is future-proof by design.</p>
-<hr>
-<h2>For investors</h2>
-<h3>Is ZK-ACE the only quantum-resistant wallet on Ethereum?</h3>
-<p>It is the only wallet that verifies post-quantum proofs on-chain on a live EVM mainnet (Arbitrum One and Base) with confirmed transactions. One other project, Anchor Wallet by Pauli Group, uses Lamport signatures with ERC-4337, but falls back to ECDSA for daily transactions and has no verified mainnet deployment.</p>
-<h3>Why can't incumbents (MetaMask, Ledger, Safe) just add quantum resistance themselves?</h3>
-<p>They can, and eventually will. The question is how long it takes:</p>
-<ul>
-<li><strong>MetaMask/Ledger</strong> are consumer products focused on UX, not cryptographic R&D. Adding STARK verification requires building a custom Solidity verifier (600+ lines of cryptographic code), a WASM prover, and a new key management flow. Estimated: 12-18 months for a team that hasn't done it before.</li>
-<li><strong>Safe</strong> has strong smart contract engineers but no ZK/STARK expertise. Estimated: 9-15 months.</li>
-<li><strong>Fireblocks</strong> has an MPC architecture fundamentally different from STARK-based authorization. Integration requires a paradigm shift, not just a feature addition. Estimated: 12-18 months.</li>
-</ul>
-<p>ZK-ACE has a working deployment today. The head start is real but time-limited — hence the urgency.</p>
-<h3>What's the revenue model?</h3>
-<p>There is no on-chain fee. The current monetization paths are:</p>
-<ul>
-<li><strong>Grants</strong> ($300-500K potential from EF, Arbitrum, Starknet, Base, Optimism, Gitcoin)</li>
-<li><strong>Acquisition</strong> by a wallet, custody, or security company</li>
-<li><strong>Consulting/licensing</strong> for enterprises wanting PQ wallet infrastructure</li>
-<li><strong>Managed custody service</strong> (future) for DAO treasuries</li>
-</ul>
-<h3>What happens when Ethereum adds PQ precompiles (~2029)?</h3>
-<p>On-chain verification of NIST PQ signatures (ML-DSA, Falcon) becomes cheap via native EVM opcodes. At that point, the Solidity STARK verifier becomes a more expensive alternative to precompile-based verification. However:</p>
-<ul>
-<li>ZK-ACE wallets transition seamlessly. The ERC-4337 smart wallet swaps its verification call from the Solidity verifier to the precompile. Same address, same identity, same funds. No migration.</li>
-<li>The 3-year window (2026-2029) is when the technology has its highest standalone value.</li>
-<li>The architecture (identity commitments, replay prevention, identity rotation, emergency pause) survives the precompile transition — it's the wallet infrastructure, not just the verifier.</li>
-</ul>
-<h3>How big is the market?</h3>
-<p>Total value secured by EVM wallets: hundreds of billions of dollars. The addressable market for quantum-resistant custody is primarily:</p>
-<ul>
-<li><strong>DAO treasuries</strong> under governance pressure to demonstrate security readiness</li>
-<li><strong>Institutional custody providers</strong> facing regulatory scrutiny</li>
-<li><strong>High-net-worth individuals</strong> with concentrated holdings</li>
-<li><strong>Bridges and cross-chain infrastructure</strong> securing locked assets</li>
-</ul>
-<p>The quantum computing market itself is projected at $65B+ by 2030, with post-quantum cryptography migration as a major spending category.</p>
-<hr>
-<h2>For users</h2>
-<h3>How do I create a vault?</h3>
-<p>Go to zkace-vault.vercel.app. Click "Create New Vault." Write down the 24-word recovery phrase. That's it. Your vault address is deterministic — it exists on Arbitrum and Base before you even deploy the contract.</p>
-<h3>Is my recovery phrase a "seed phrase" like MetaMask?</h3>
-<p>Yes, it's a standard BIP-39 24-word mnemonic. The difference is what happens after: MetaMask derives an ECDSA private key (quantum-vulnerable). ZK-ACE derives a Goldilocks field element via PBKDF2-SHA512, then uses it inside a STARK proof (quantum-safe). Same user experience, different cryptography under the hood.</p>
-<h3>What if I lose my recovery phrase?</h3>
-<p>Your funds are permanently lost. There is no recovery mechanism, no customer support, no backdoor. This is the fundamental tradeoff of self-custody. The identity rotation feature lets you migrate to a new phrase while you still have access, but once you lose the phrase entirely, the vault is inaccessible.</p>
-<h3>How much does a transaction cost?</h3>
-<p>About $0.20 on Arbitrum or Base. This is ~10-20x more than a normal ECDSA transaction ($0.01-0.02) because STARK verification is computationally intensive (~5.6M gas). The cost is the price of quantum resistance. As L2 fees continue to decrease with data availability improvements (EIP-4844 blobs), this cost will drop proportionally.</p>
-<h3>Can I use my vault with DeFi protocols?</h3>
-<p>Yes. The vault is a standard ERC-4337 smart account. It can call any contract, hold any ERC-20 token, and interact with any DeFi protocol on the same chain. The vault's <code>execute()</code> function can encode any arbitrary call. The STARK proof authorizes the transaction; after that, the execution is identical to any other smart wallet.</p>
-<h3>Is the vault app safe to use in my browser?</h3>
-<p>The identity secret (REV) exists in browser memory only during your active session. It is zeroized (overwritten with zeros) when you log out or close the tab. The REV is never transmitted over the network — only the zero-knowledge proof leaves the browser, and the proof reveals nothing about the REV (that's what "zero-knowledge" means).</p>
-<p>That said, browser environments are inherently less secure than hardware wallets. A malicious browser extension, compromised dependency, or memory dump could theoretically extract the REV during an active session. For maximum security, use a clean browser profile with no extensions, or wait for the Ledger hardware integration (planned).</p>
-<h3>What tokens can I store?</h3>
-<p>ETH and any ERC-20 token on the vault's chain (Arbitrum or Base). The vault is a standard smart contract account — it can receive and hold any token. The vault app displays balances for ETH, USDC, USDT, WETH, ARB, DAI, and WBTC by default.</p>
-<hr>
-<h2>For technical reviewers</h2>
-<h3>Why STARKs instead of NIST PQ signatures (ML-DSA/Falcon)?</h3>
-<p>NIST PQ signatures are designed as drop-in replacements for ECDSA. But on EVM, they face two problems:</p>
-<p>1. <strong>Gas cost.</strong> Verifying ML-DSA in Solidity costs ~500M+ gas (no native opcode exists). This is ~100x more expensive than STARK verification (~5.6M gas) because the lattice math doesn't map efficiently to EVM opcodes.</p>
-<p>2. <strong>Calldata size.</strong> ML-DSA signatures are ~2,420 bytes. On L2 rollups where calldata is posted to L1, this is the dominant cost component. STARK proofs are larger (~44 KB) but the verification efficiency makes the total cost lower on L2.</p>
-<p>When EVM-native PQ precompiles arrive (~2029), direct NIST signature verification becomes cheap and these tradeoffs change. Until then, STARKs are the most practical PQ verification option on EVM.</p>
-<h3>Why is the proof 44 KB? The paper says 128 bytes.</h3>
-<p>The paper's reference implementation uses Groth16 (BN254 SNARKs), which produces 128-byte proofs. Groth16 achieves this compactness via elliptic curve pairings — the same mathematical structure that Shor's algorithm breaks. We migrated from Groth16 to STARKs specifically to eliminate the quantum vulnerability. The tradeoff is larger proofs: 44 KB (STARK, quantum-safe) vs 128 bytes (Groth16, quantum-vulnerable). There is no known way to achieve Groth16-sized proofs without using quantum-vulnerable mathematics.</p>
-<h3>Why Poseidon2 for identity commitments, and why keep Rescue-Prime for legacy vaults?</h3>
-<p>Poseidon2 over the Goldilocks field is now the default identity-commitment hash in ZK-ACE. It is algebraically friendly, uses the canonical Plonky3 parameter set, and fits the off-chain witness-derivation step cleanly without requiring any smart contract or AIR rewrite.</p>
-<p>Keccak256 is still used for the outer proof structure (Merkle trees, Fiat-Shamir challenges) because it matches the EVM's native <code>KECCAK256</code> opcode (30 gas), making on-chain verification efficient. The commitment hash itself is not recomputed on-chain; the contract stores <code>idCom</code> as an opaque <code>bytes32</code>.</p>
-<p>Rescue-Prime remains supported only for pre-migration vaults so users can still recover older vaults and voluntarily rotate them to Poseidon2 through the existing 48-hour timelock, with no contract migration.</p>
-<h3>Is Poseidon2 quantum-safe? What about legacy Rescue-Prime vaults?</h3>
-<p>Yes. Poseidon2 and Rescue-Prime are both symmetric hash functions. Their security relies on one-wayness, not on elliptic-curve or pairing assumptions that Shor's algorithm breaks. Grover's algorithm gives only a quadratic speedup, reducing a 256-bit hash target to 128-bit post-quantum security. ZK-ACE's 4-element digest therefore preserves the standard 128-bit post-quantum target in both the new Poseidon2 path and the legacy Rescue-Prime path.</p>
-<h3>What's the security level?</h3>
-<p>128-bit post-quantum. This comes from multiple independent layers:</p>
-<table><thead><tr>
-<th>Layer</th>
-<th>Security</th>
-</tr></thead><tbody>
-<tr>
-<td>Poseidon2 commitments (legacy Rescue-Prime supported)</td>
-<td>128-bit PQ (Grover halves 256 to 128)</td>
-</tr>
-<tr>
-<td>STARK soundness (44 queries, blowup 8)</td>
-<td>132-bit (not quantum-affected)</td>
-</tr>
-<tr>
-<td>Proof-of-work grinding</td>
-<td>20 bits additional</td>
-</tr>
-<tr>
-<td>Keccak256 Merkle trees</td>
-<td>128-bit PQ</td>
-</tr>
-</tbody></table>
-<p>The bottleneck is 128-bit from the hash functions, which is the standard post-quantum security target accepted by NIST and the broader cryptographic community.</p>
-<h3>How does the identity secret (REV) relate to the 24-word mnemonic?</h3>
-<pre><code class="lang-">
-24-word BIP-39 mnemonic (256 bits of entropy)
-  → PBKDF2-HMAC-SHA512 (salt = "ZK-ACE-REV-v2-poseidon2", 600,000 iterations)
-  → 64 bytes of derived key material
-  → First 8 bytes → REV (reduced modulo Goldilocks prime p)
-  → Next 8 bytes → salt (reduced modulo p)
-</code></pre>
-<p>The REV is a single Goldilocks field element (64-bit value < p = 2^64 - 2^32 + 1). The 256-bit mnemonic entropy is reduced to a 64-bit field element because the STARK circuit operates over the Goldilocks field. Combined with the salt (also 64-bit), the search space for an attacker is 128 bits classically, 64 bits post-quantum (Grover). The Poseidon2 commitment adds a further layer for new vaults, and legacy Rescue-Prime vaults retain the same 128-bit post-quantum target; in both cases an attacker would still need to forge a valid STARK proof, which requires breaking 132-bit soundness.</p>
-<h3>Why does IDcom change per chain?</h3>
-<p>For new vaults, <code>IDcom = Poseidon2(REV, salt, chainId)</code>. Legacy vaults continue to use their original Rescue-Prime commitment until the user rotates. Including the chainId provides <strong>domain separation</strong>: a proof generated for Arbitrum (chainId 42161) cannot be used on Base (chainId 8453) because the identity commitment is different. This prevents cross-chain replay attacks. The same mnemonic produces different vault addresses on different chains, but the user experience is unified — one recovery phrase recovers all vaults.</p>
-<h3>Has the code been audited?</h3>
-<p>Not yet by a professional third-party audit firm. The codebase has been through systematic internal security review across 6 iterations covering the STARK verifier, smart contracts, and cryptographic circuits. A professional audit is planned, with Arbitrum's $10M audit subsidy program as the intended funding path. The test suite includes 130 tests (43 Rust, 87 Solidity) with 0 failures, including end-to-end STARK proof verification on mainnet.</p>
-<h3>What proof framework is used?</h3>
-<p>Winterfell 0.13, a Rust implementation of the STARK protocol by Facebook/Meta Research. The proof is generated in the browser via a WebAssembly (WASM) compilation of the Winterfell prover (484 KB). Winterfell is used in production by several projects and has been through extensive testing, though it is not as widely deployed as some alternatives (Plonky3, Stone).</p>
-<h3>Can the verifier be wrong even if tests pass?</h3>
-<p>Yes. Tests check specific inputs; they cannot prove correctness for all inputs. Formal verification (using tools like Halmos or Certora) can provide stronger guarantees, and is planned as a future milestone. The STARK verifier implements 19 discrete verification checks that mirror the Winterfell specification, and the Fiat-Shamir transcript has been cross-validated between Rust and Solidity implementations. However, a professional audit remains the standard for production-grade confidence.</p>
-<h3>What happens if Winterfell has a bug?</h3>
-<p>If the Winterfell STARK prover has a soundness bug, it could potentially allow forged proofs. This risk exists for any proof system. Mitigations:</p>
-<ul>
-<li>Winterfell has been in development since 2020 and is maintained by experienced cryptographers</li>
-<li>The on-chain verifier re-derives all Fiat-Shamir challenges independently (does not trust the prover)</li>
-<li>The 20-bit proof-of-work adds brute-force resistance independent of algebraic soundness</li>
-<li>A future migration to Plonky3 (the EF's preferred proof stack) is under consideration</li>
-</ul>
-<h3>What are the on-chain contract sizes?</h3>
-<table><thead><tr>
-<th>Contract</th>
-<th>Bytecode</th>
-<th>Role</th>
-</tr></thead><tbody>
-<tr>
-<td>StarkVerifier</td>
-<td>~9.5 KB</td>
-<td>STARK proof verification</td>
-</tr>
-<tr>
-<td>StarkZkAceAccount</td>
-<td>~3.5 KB</td>
-<td>Per-user vault</td>
-</tr>
-<tr>
-<td>StarkZkAceAccountFactory</td>
-<td>~4.5 KB</td>
-<td>CREATE2 deployment</td>
-</tr>
-<tr>
-<td>GoldilocksField</td>
-<td>Library (inlined)</td>
-<td>Field arithmetic</td>
-</tr>
-</tbody></table></body></html>
+
+<h2>2. Why SPHINCS⁻ C7 Default + Modular True-ZK STARK v2?</h2>
+
+<h3>Why did v2 switch the default from STARKs to SPHINCS⁻ C7?</h3>
+<p>In 2026, direct hash-based signatures engineered for EVM (<strong>SPHINCS⁻ C7</strong>, built by Nicolas Consigny / Ethereum Foundation PQ research) verify purely with the EVM's native 30-gas <code>KECCAK256</code> opcode:</p>
+<table>
+  <thead><tr><th>Scheme</th><th>Assumption</th><th>Verify Gas</th><th>Full handleOps</th><th>Size</th><th>Stateless?</th></tr></thead>
+  <tbody>
+    <tr><td><strong>ZK-ACE v2 · SPHINCS⁻ C7 (ERC-7913 · Lean 4 + Halmos)</strong></td><td>Keccak-256 only (NIST Cat-1 PQ)</td><td><strong>~106k</strong></td><td><strong>258,913</strong></td><td><strong>3,704 B</strong> (+65 B hybrid)</td><td>Yes (2<sup>24</sup> leaves)</td></tr>
+    <tr><td>SPHINCS⁻ C13 (Verity / Lean 4 verified)</td><td>Keccak-256 only (NIST Cat-1 PQ)</td><td>~105k–127k</td><td>~265k–290k</td><td>3,688–3,704 B</td><td>Yes</td></tr>
+    <tr><td>Fireblocks ML-DSA-44 (FIPS 204, Solidity)</td><td>Module-LWE lattice</td><td>1,230,000</td><td>~1.40M+</td><td>2,420 B</td><td>Yes</td></tr>
+    <tr><td>ZKnox ETHFALCON / EPERVIER (Solidity)</td><td>NTRU lattice</td><td>~1.8M / ~1.9M</td><td>~2.0M+</td><td>666 B / 2,202 B</td><td>Yes</td></tr>
+    <tr><td><strong>ZK-ACE v2 · True-ZK STARK</strong></td><td>128-row Blinded Poseidon2 + Keccak</td><td>3,925,716</td><td>~4.35M / 6.14M</td><td>~24.4–24.6 KB</td><td>Yes</td></tr>
+    <tr><td>PSE WHIR (KoalaBear ext4, Solidity)</td><td>Hash-only PCS (100b Johnson / 80b)</td><td>5,646,080 / 975,202</td><td>~5.8M / ~1.15M</td><td>~10–35 KB</td><td>Yes</td></tr>
+    <tr><td>Deprecated ZK-ACE v1</td><td>Broken non-ZK STARK + CRT bug</td><td>10,460,000</td><td>11.45M–12.50M</td><td>85,248 B</td><td>Unsafe</td></tr>
+  </tbody>
+</table>
+<p>Compared to v1, SPHINCS⁻ C7 is <strong>~99&times; cheaper to verify</strong>, <strong>~44&times; cheaper end-to-end via EntryPoint v0.7</strong>, and <strong>23&times; smaller in calldata</strong> — while resting strictly on the same conservative hash-only assumption (zero lattices, zero elliptic curves, zero trusted setup). And because SPHINCS⁻ is a <em>stateless</em> hash-based signature scheme (each signature selects a pseudo-random FORS+hypertree leaf from 2<sup>24</sup> leaves using dedicated zeroized <code>sk_prf</code> + message), you never risk catastrophic state-reuse failures like stateful XMSS/LMS (rotate keys after ~2<sup>15</sup> signatures to keep FORS multi-sign collisions negligible).</p>
+
+<h3>What happened to STARK proofs in v2?</h3>
+<p>We fixed every vulnerability in the STARK stack and shipped <strong>True-ZK STARK v2</strong> (<code>StarkVerifierV2.sol</code>) as an optional pluggable <code>IPqValidator</code> module: 128-row trace with 96 CSPRNG blinding rows (defeating Lagrange key extraction), full 256-bit secret, strict canonical <code>&lt; P</code> 8-byte BE unpacking (eliminating the v1 CRT forgery), explicit <code>friCom1 == keccak256(rem_le)</code> check, 64 KiB proof-size DoS cap, &ge; 28 unique-query floor, radix-4 FRI folding, Montgomery batch inversion, and deduplicated Merkle siblings — cutting proof size by 3.5&times; (~24.4 KB) and verification gas by 2.7&times; (3.93M gas).</p>
+
+<h3>How does 2-of-2 Hybrid Hardware Guardian + Quantum Sunset work?</h3>
+<p>Browser-only wallets face classical endpoint risk (browser extensions or OS malware), whereas classical hardware wallets alone face future quantum risk (Shor's algorithm against secp256k1). In ZK-ACE v2's <strong>2-of-2 Hybrid mode</strong> (<code>guardian &ne; address(0)</code>), every UserOperation and EIP-1271 signature requires <strong>both</strong> a valid post-quantum signature (SPHINCS⁻ C7 or STARK v2) <strong>and</strong> a human-readable <strong>EIP-712</strong> structured typed-data ECDSA signature from your hardware wallet (Ledger / Rabby / MetaMask via EIP-1193 <code>eth_signTypedData_v4</code>) packed as <code>pqSig || ecSig(65 B)</code>. Neither browser malware alone nor a quantum computer breaking ECDSA alone can steal funds. When you are ready to drop classical ECDSA permanently, trigger the 48-hour timelocked <strong>Quantum Sunset</strong> (<code>proposeGuardianUpdate(address(0))</code> &rarr; <code>confirmGuardianUpdate()</code>) to return to Pure Post-Quantum mode on the exact same vault address. Completing Quantum Sunset (or calling <code>invalidateSignatures()</code>) automatically increments <code>authEpoch</code> and permanently invalidates any PQ EIP-1271 or future-nonce UserOp signatures harvested prior to sunset. All of these properties are formally proved in Lean 4 and Halmos (<a href="/verification.html">see Formal Verification Certificate</a>).</p>
+
+<h3>Is ZK-ACE v2 formally verified?</h3>
+<p><strong>Yes — across two independent formal layers, a 25-check Source Sync Gate, plus 128,000-call stateful v2 invariant fuzzing.</strong> First, <strong>42 theorems in Lean 4.36.0</strong> (zero <code>sorry</code>, zero <code>native_decide</code>, zero custom axioms — verified verbatim by <code>#print axioms</code>) prove Yul-to-spec refinement of <code>SphincsC7Validator</code>, pairwise disjoint <code>H_msg</code> domains, exact SWAR &amp; ADRS injectivity, all <code>ZkAceAccountV2</code> invariants over arbitrary traces, <code>PqMultisigValidator</code> M-of-N distinct-signer &amp; cross-vault isolation, and Goldilocks <code>F_p[t]/(t^2 - t + 2)</code> Karatsuba/norm/Euler irreducibility &amp; STARK v2 anti-CRT soundness. Second, <strong>Halmos 0.3.3 + Z3 4.12.6</strong> proves <strong>20 symbolic EVM bytecode theorems</strong> directly on compiled Solc 0.8.28 Cancun deployment bytecode. See the full <a href="/verification.html">Formal Verification Certificate</a> (reproducible via <code>./formal/verify-all.sh</code>). Formal verification complements — and does not replace — an independent third-party audit.</p>
+
+<h3>Can I upgrade my vault's validator later (e.g. when Ethereum ships PQ precompiles)?</h3>
+<p><strong>Yes — for real in v2.</strong> Unlike v1 (where <code>verifier</code> was <code>immutable</code>), <code>ZkAceAccountV2</code> stores a mutable <code>IPqValidator public validator</code> protected by a <strong>48-hour timelock</strong> (<code>proposeValidatorUpgrade</code> &rarr; <code>confirmValidatorUpgrade</code>, with <code>cancelValidatorUpgrade</code> allowed anytime, even while paused). You can upgrade from SPHINCS⁻ C7 to True-ZK STARK v2 or any future EIP PQ precompile validator without changing your vault address or moving funds.</p>
+
+<h2>3. v1 Security Postmortem</h2>
+
+<h3>Why are the May 2026 v1 deployments marked UNSAFE?</h3>
+<p>The v1 prover did not protect witness privacy and the original verifier did not reliably enforce proof validity. Do not use or fund any v1 deployment. The new code is a separate, pre-audit preview.</p>
+
+<h2>4. Multi-Chain &amp; Wallet Operations</h2>
+
+<h3>Can I deposit real funds on Arbitrum, Base, Optimism, or Ethereum right now?</h3>
+<p><strong>No — all four mainnet networks are currently Preview Only.</strong> Read-only RPC verification confirms canonical <code>EntryPoint v0.7</code> and the universal CREATE2 deployer are live on all four chains, while <code>ZkAceAccountFactoryV2</code>, <code>SphincsC7Validator</code>, and <code>StarkVerifierV2</code> have not yet been deployed on mainnet. The vault app automatically fails closed — hiding counterfactual deposit addresses, blocking QR codes, and disabling Receive/Send/Security UserOps — until exact runtime bytecode is verified on-chain.</p>
+
+<h3>Do I get the same vault address on Ethereum, Arbitrum, Base, and Optimism once deployed?</h3>
+<p><strong>Yes.</strong> ZK-ACE v2 deploys <code>SphincsC7Validator</code>, <code>StarkVerifierV2</code>, and <code>ZkAceAccountFactoryV2</code> via the universal CREATE2 deployer (<code>0x4e59b44847b379578588920ca78fbf26c0b4956c</code>), yielding identical infrastructure addresses on every EVM chain. Because <code>idCom</code> is chain-agnostic (<code>bytes32(pk_seed[0..16] || pk_root[0..16])</code> for SPHINCS⁻ C7 — also directly compatible with <strong>ERC-7913</strong> — or <code>Poseidon2(secret[0..4])</code> for STARK v2), your vault derives the <strong>exact same counterfactual address on all chains</strong>. Cross-chain replay protection is enforced on-chain by binding both <code>EntryPoint.getUserOpHash</code> (which includes <code>block.chainid</code>) and explicit <code>chainId</code> domain separation inside every validator signature/proof.</p>
+
+<h3>How are keys derived from my 24-word recovery phrase?</h3>
+<pre><code>24-word BIP-39 mnemonic (256 bits entropy)
+  &rarr; PBKDF2-HMAC-SHA512 (600,000 iterations, inside isolated Web Worker)
+  &rarr; salt "ZK-ACE-SPHINCS-C7-v2"        &rarr; 64-byte SPHINCS⁻ C7 seed (sk_seed || sk_prf || pk_seed)
+  &rarr; salt "ZK-ACE-STARK-V2-POSEIDON2"   &rarr; 32-byte (full 256-bit) STARK v2 secret (4 Goldilocks limbs)</code></pre>
+<p>All derivation, signing, and proving execute off the main thread in <code>crypto-worker.ts</code> and are zeroized in WASM and Worker memory via <code>ZeroizeOnDrop</code> / <code>.fill(0)</code> on lock or tab close.</p>
+
+<h3>Does ZK-ACE v2 work with ERC-4337 v0.7 bundlers, ERC-20s, NFTs, and EIP-1271?</h3>
+<p><strong>Yes.</strong> <code>ZkAceAccountV2._validateSignature</code> wraps validator calls in <code>try/catch</code> and returns <code>SIG_VALIDATION_FAILED (1)</code> instead of reverting, allowing public ERC-4337 v0.7 bundlers (Pimlico/Alto, Rundler, Stackup) to run <code>eth_estimateUserOperationGas</code> cleanly. The vault holds ETH, ERC-20s, ERC-721s, and ERC-1155s (<code>ERC721Holder</code> / <code>ERC1155Holder</code>) and implements <code>IERC1271.isValidSignature</code> with domain-separated signatures that cannot replay as UserOperations.</p>
+
+<h3>What happens if I lose my 24-word phrase?</h3>
+<p>Funds are permanently inaccessible — there is no admin key, server custody, or backdoor. While you still hold your phrase, you can rotate to a new 24-word phrase anytime via the 48-hour timelocked <code>proposeIdentityRotation</code> &rarr; <code>confirmIdentityRotation</code> flow (and abort any unauthorized attempt with <code>cancelIdentityRotation</code>, even while paused).</p>
+</body>
+</html>

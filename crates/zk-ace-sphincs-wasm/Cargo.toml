@@ -1,0 +1,15 @@
+[package]
+name = "zk-ace-sphincs-wasm"
+version = "0.2.0"
+edition = "2021"
+description = "Browser WASM bindings for ZK-ACE v2 SPHINCS- C7 post-quantum signer"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zk-ace-sphincs = { path = "../zk-ace-sphincs" }
+wasm-bindgen = "0.2"
+hex = "0.4"
+zeroize = "1.8"

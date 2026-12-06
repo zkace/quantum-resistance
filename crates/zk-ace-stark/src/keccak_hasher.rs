@@ -11,9 +11,9 @@
 
 use core::fmt;
 use tiny_keccak::{Hasher as KeccakTrait, Keccak};
+use winter_utils::{ByteReader, ByteWriter, Deserializable, DeserializationError, Serializable};
 use winterfell::crypto::{Digest, ElementHasher, Hasher};
-use winterfell::math::{fields::f64::BaseElement, FieldElement, StarkField};
-use winter_utils::{ByteWriter, ByteReader, Deserializable, DeserializationError, Serializable};
+use winterfell::math::{fields::f64::BaseElement, FieldElement};
 
 // ============================================================
 // Digest type
@@ -74,6 +74,7 @@ fn digests_as_bytes(digests: &[KeccakDigest]) -> Vec<u8> {
 
 /// Keccak-256 hasher for Winterfell STARK proofs.
 /// Matches the EVM's `keccak256` opcode exactly.
+#[derive(Clone, Copy)]
 pub struct KeccakHash;
 
 impl Hasher for KeccakHash {

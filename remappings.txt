@@ -1,3 +1,5 @@
 forge-std/=contracts/lib/forge-std/src/
 account-abstraction/=contracts/lib/account-abstraction/contracts/
 @openzeppelin/contracts/=contracts/lib/openzeppelin-contracts/contracts/
+halmos-cheatcodes/=contracts/lib/halmos-cheatcodes/src/
+openzeppelin-contracts/=contracts/lib/openzeppelin-contracts/

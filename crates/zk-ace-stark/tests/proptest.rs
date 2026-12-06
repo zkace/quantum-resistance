@@ -10,7 +10,7 @@ proptest! {
         let y = BaseElement::new(b);
         assert_eq!(x + y, y + x);
     }
-    
+
     #[test]
     fn test_goldilocks_addition_associative(a in 0..P, b in 0..P, c in 0..P) {
         let x = BaseElement::new(a);
@@ -48,7 +48,7 @@ proptest! {
         let inv = x.inv();
         assert_eq!(x * inv, BaseElement::ONE);
     }
-    
+
     #[test]
     fn test_goldilocks_negation(a in 0..P) {
         let x = BaseElement::new(a);

@@ -3,6 +3,8 @@ dist/
 target/
 contracts/out/
 contracts/cache/
+/cache/
+**/.lake/
 .vercel/
 *.wasm
 .DS_Store
@@ -23,3 +25,8 @@ crates/zk-ace-wasm/
 .claude/
 zkace-logo.*
 zkace-twitter-banner.*
+
+# Secrets / local env
+.env
+.env.*
+!.env.example

@@ -1,0 +1,17 @@
+[package]
+name = "zk-ace-sphincs"
+version = "0.2.0"
+edition = "2021"
+description = "Pure Keccak-256 SPHINCS- C7 post-quantum stateless hash-based signer and verifier for ZK-ACE v2"
+license = "MIT"
+
+[dependencies]
+tiny-keccak = { version = "2.0", features = ["keccak"] }
+hmac = "0.12"
+sha2 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+hex = "0.4"
+zeroize = { version = "1.8", features = ["derive"] }
+
+[dev-dependencies]
+rand = "0.8"

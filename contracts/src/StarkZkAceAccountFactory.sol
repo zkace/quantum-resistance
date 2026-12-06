@@ -5,7 +5,9 @@ import "./StarkZkAceAccount.sol";
 import "./IStarkVerifier.sol";
 import "account-abstraction/interfaces/IEntryPoint.sol";
 
-/// @title StarkZkAceAccountFactory — CREATE2 factory for STARK-based accounts
+/// @title StarkZkAceAccountFactory (DEPRECATED / UNSAFE v1 — DO NOT DEPLOY)
+/// @notice SECURITY WARNING: Legacy v1 factory (reverts if account already exists, tied to unsafe v1 account).
+///         Use ZkAceAccountFactoryV2 instead.
 contract StarkZkAceAccountFactory {
     IEntryPoint public immutable entryPoint;
     IStarkVerifier public immutable verifier;

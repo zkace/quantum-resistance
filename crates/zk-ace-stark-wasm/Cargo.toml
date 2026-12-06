@@ -10,10 +10,8 @@ crate-type = ["cdylib", "rlib"]
 zk-ace-stark = { path = "../zk-ace-stark" }
 wasm-bindgen = "0.2"
 serde = { version = "1", features = ["derive"] }
-serde-wasm-bindgen = "0.6"
 serde_json = "1"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = ["console"] }
 getrandom = { version = "0.2", features = ["js"] }
 winterfell = "0.13"
 hex = "0.4"
+zeroize = "1.8"

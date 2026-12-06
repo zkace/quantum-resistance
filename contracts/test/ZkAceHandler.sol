@@ -11,29 +11,29 @@ contract DummyEntryPoint is IEntryPoint {
     // Implement required IEntryPoint interface (minmal required for compilation)
     // Actually, we don't need a real EntryPoint implementation to test the Account's state changes
     // We just mock the behavior of _requireFromEntryPoint()
-    function handleOps(PackedUserOperation[] calldata ops, address payable beneficiary) external {}
-    function handleAggregatedOps(UserOpsPerAggregator[] calldata opsPerAggregator, address payable beneficiary) external {}
-    function getSenderAddress(bytes memory initCode) external {}
-    function delegateAndRevert(address target, bytes calldata data) external {}
-    function getNonce(address sender, uint192 key) external view returns (uint256 nonce) { return 0; }
-    function incrementNonce(uint192 key) external {}
-    function depositTo(address account) external payable {}
-    function withdrawTo(address payable withdrawAddress, uint256 withdrawAmount) external {}
-    function addStake(uint32 unstakeDelaySec) external payable {}
+    function handleOps(PackedUserOperation[] calldata, address payable) external {}
+    function handleAggregatedOps(UserOpsPerAggregator[] calldata, address payable) external {}
+    function getSenderAddress(bytes memory) external {}
+    function delegateAndRevert(address, bytes calldata) external {}
+    function getNonce(address, uint192) external pure returns (uint256 nonce) { return 0; }
+    function incrementNonce(uint192) external {}
+    function depositTo(address) external payable {}
+    function withdrawTo(address payable, uint256) external {}
+    function addStake(uint32) external payable {}
     function unlockStake() external {}
-    function withdrawStake(address payable withdrawAddress) external {}
-    function getDepositInfo(address account) external view returns (DepositInfo memory info) { return DepositInfo(0, false, 0, 0, 0); }
-    function balanceOf(address account) external view returns (uint256) { return 0; }
-    function getAccountNonce(address sender, uint192 key) external view returns (uint256 nonce) { return 0; }
+    function withdrawStake(address payable) external {}
+    function getDepositInfo(address) external pure returns (DepositInfo memory info) { return DepositInfo(0, false, 0, 0, 0); }
+    function balanceOf(address) external pure returns (uint256) { return 0; }
+    function getAccountNonce(address, uint192) external pure returns (uint256 nonce) { return 0; }
 
-    function getCurrentUserOpHash() external view returns (bytes32) { return bytes32(0); }
-    function getUserOpHash(PackedUserOperation calldata userOp) external view returns (bytes32) { return bytes32(0); }
+    function getCurrentUserOpHash() external pure returns (bytes32) { return bytes32(0); }
+    function getUserOpHash(PackedUserOperation calldata) external pure returns (bytes32) { return bytes32(0); }
     // senderCreator usually returns ISenderCreator, just return address(0) casted
-    function senderCreator() external view returns (ISenderCreator) { return ISenderCreator(address(0)); }
+    function senderCreator() external pure returns (ISenderCreator) { return ISenderCreator(address(0)); }
 }
 
 contract DummyStarkVerifier is IStarkVerifier {
-    function verifyProof(bytes calldata proof, uint64[17] calldata pubInputs) external view returns (bool) {
+    function verifyProof(bytes calldata, uint64[17] calldata) external pure returns (bool) {
         return true;
     }
 }

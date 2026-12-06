@@ -5,25 +5,11 @@ import "account-abstraction/core/BaseAccount.sol";
 import "account-abstraction/interfaces/IEntryPoint.sol";
 import "./IStarkVerifier.sol";
 
-/// @title StarkZkAceAccount
-/// @notice ERC-4337 account that validates transactions via ZK-ACE STARK proofs
-///         instead of ECDSA signatures. This is the quantum-resistant counterpart
-///         to ZkAceAccount (which uses Groth16/BN254).
-///
-/// @dev Key differences from ZkAceAccount:
-///      - Uses STARK proofs (Winterfell, ~3.4KB) instead of Groth16 (~260B)
-///      - Field: Goldilocks (2^64 - 2^32 + 1) instead of BN254 scalar field
-///      - Hash: Keccak256 (native EVM opcode) instead of Poseidon
-///      - No trusted setup required
-///      - Post-quantum secure (hash-based, no elliptic curve assumptions)
-///
-///      Security model identical to ZkAceAccount:
-///      1. TxHash recomputed from callData -- never trusted from prover
-///      2. Domain checked against block.chainid -- prevents cross-chain replay
-///      3. Verifier result enforced with require -- prevents silent failures
-///      4. Internal zkNonce advances only after a verifier-accepted proof
-///      5. Identity rotation via 2-step timelock (propose -> confirm after delay)
-///      6. Emergency pause halts all operations
+/// @title StarkZkAceAccount (DEPRECATED / UNSAFE v1 — DO NOT DEPLOY)
+/// @notice SECURITY WARNING: Legacy v1 account tied to the broken v1 StarkVerifier, immutable verifier,
+///         and reverting _validateSignature (AA23 instead of SIG_VALIDATION_FAILED).
+///         Use ZkAceAccountV2 with SphincsC7Validator or StarkVerifierV2 instead.
+/// @dev Retained only for historical test reproducibility.
 contract StarkZkAceAccount is BaseAccount {
     IEntryPoint private immutable _entryPoint;
     IStarkVerifier public immutable verifier;
@@ -54,9 +40,11 @@ contract StarkZkAceAccount is BaseAccount {
     // ========== Errors ==========
 
     error InvalidProof();
-    error TxHashMismatch(uint256 index, uint64 expected, uint64 provided);
+    error UserOpHashMismatch(uint256 index, uint64 expected, uint64 provided);
     error IdComMismatch(bytes32 expected, bytes32 provided);
+    error NonceMismatch(uint256 expected, uint64 provided);
     error DomainMismatch(uint64 expected, uint64 provided);
+    error ReservedInputNonZero(uint256 index, uint64 provided);
     error AccountPaused();
     error NoRotationPending();
     error RotationTimelockActive(uint256 unlocksAt);
@@ -90,19 +78,18 @@ contract StarkZkAceAccount is BaseAccount {
     /// @dev The signature field of the UserOp contains:
     ///      - bytes proof:          The serialized STARK proof
     ///      - uint64[17] pubInputs: 17 Goldilocks elements
-    ///        [0..4]   id_com   — identity commitment (4 elements, 256-bit)
-    ///        [4..8]   target   — derivation target (4 elements)
-    ///        [8..12]  rp_com   — replay prevention commitment (4 elements)
-    ///        [12]     domain   — chain/application domain (1 element)
-    ///        [13], [14], [15], [16] tx_hash  — transaction hash (4 elements)
+    ///        [0..3]   id_com      — identity commitment (4 elements)
+    ///        [4]      zkNonce     — account-local replay-prevention nonce
+    ///        [5]      domain      — chain/application domain
+    ///        [6..9]   userOpHash  — ERC-4337 userOpHash split into 4 elements
+    ///        [10..16] reserved    — must be zero
     ///      Encoded as: abi.encode(bytes proof, uint64[17] pubInputs)
-    ///      This account recomputes callData-derived txHash and checks idCom/domain
-    ///      directly, but it does not recompute rp_com in Solidity and it does not
-    ///      bind validation to userOpHash. Replay resistance therefore composes the
-    ///      STARK statement, zkNonce progression, and ERC-4337 nonce semantics.
+    ///      This account checks all context public inputs directly before accepting
+    ///      the verifier result. The STARK proves knowledge of REV for id_com; the
+    ///      contract binds that proof to this exact UserOperation and nonce.
     function _validateSignature(
         PackedUserOperation calldata userOp,
-        bytes32 /*userOpHash*/
+        bytes32 userOpHash
     ) internal override returns (uint256 validationData) {
         // CRITICAL-1 fix: Don't block validation when paused — only block execute().
         // This allows the owner to submit an unpause transaction even while paused.
@@ -115,19 +102,18 @@ contract StarkZkAceAccount is BaseAccount {
             uint64[17] memory pubInputs
         ) = abi.decode(userOp.signature, (bytes, uint64[17]));
 
-        // --- Step 6: Context binding -- recompute txHash from callData ---
-        // Split keccak256(callData) into 4 Goldilocks elements (each < P)
+        // --- Step 6: Context binding -- bind to the ERC-4337 userOpHash ---
+        // Split userOpHash into 4 Goldilocks elements (each 64-bit limb reduced mod P).
         {
-            bytes32 h = keccak256(userOp.callData);
-            uint256 hval = uint256(h);
-            uint64 th0 = uint64((hval >> 192) % _GOLDILOCKS_P);
-            uint64 th1 = uint64(((hval >> 128) & 0xFFFFFFFFFFFFFFFF) % _GOLDILOCKS_P);
-            uint64 th2 = uint64(((hval >> 64) & 0xFFFFFFFFFFFFFFFF) % _GOLDILOCKS_P);
-            uint64 th3 = uint64((hval & 0xFFFFFFFFFFFFFFFF) % _GOLDILOCKS_P);
-            if (pubInputs[13] != th0) revert TxHashMismatch(0, th0, pubInputs[13]);
-            if (pubInputs[14] != th1) revert TxHashMismatch(1, th1, pubInputs[14]);
-            if (pubInputs[15] != th2) revert TxHashMismatch(2, th2, pubInputs[15]);
-            if (pubInputs[16] != th3) revert TxHashMismatch(3, th3, pubInputs[16]);
+            uint256 hval = uint256(userOpHash);
+            uint64 uh0 = uint64((hval >> 192) % _GOLDILOCKS_P);
+            uint64 uh1 = uint64(((hval >> 128) & 0xFFFFFFFFFFFFFFFF) % _GOLDILOCKS_P);
+            uint64 uh2 = uint64(((hval >> 64) & 0xFFFFFFFFFFFFFFFF) % _GOLDILOCKS_P);
+            uint64 uh3 = uint64((hval & 0xFFFFFFFFFFFFFFFF) % _GOLDILOCKS_P);
+            if (pubInputs[6] != uh0) revert UserOpHashMismatch(0, uh0, pubInputs[6]);
+            if (pubInputs[7] != uh1) revert UserOpHashMismatch(1, uh1, pubInputs[7]);
+            if (pubInputs[8] != uh2) revert UserOpHashMismatch(2, uh2, pubInputs[8]);
+            if (pubInputs[9] != uh3) revert UserOpHashMismatch(3, uh3, pubInputs[9]);
         }
 
         // --- Step 7a: Verify identity commitment matches this account ---
@@ -142,12 +128,24 @@ contract StarkZkAceAccount is BaseAccount {
             revert IdComMismatch(idCom, proofIdCom);
         }
 
-        // --- Step 7b: Verify domain matches block.chainid ---
+        // --- Step 7b: Verify nonce matches the account-local replay nonce ---
+        if (pubInputs[4] != zkNonce) {
+            revert NonceMismatch(zkNonce, pubInputs[4]);
+        }
+
+        // --- Step 7c: Verify domain matches block.chainid ---
         // MED-2 fix: Require chain ID fits in Goldilocks field to prevent collisions
         require(domainTag < _GOLDILOCKS_P, "chain ID exceeds Goldilocks field");
         uint64 expectedDomain = uint64(domainTag);
-        if (pubInputs[12] != expectedDomain) {
-            revert DomainMismatch(expectedDomain, pubInputs[12]);
+        if (pubInputs[5] != expectedDomain) {
+            revert DomainMismatch(expectedDomain, pubInputs[5]);
+        }
+
+        // --- Step 7d: Reserved inputs must stay zero for forward compatibility ---
+        for (uint256 i = 10; i < 17; i++) {
+            if (pubInputs[i] != 0) {
+                revert ReservedInputNonZero(i, pubInputs[i]);
+            }
         }
 
         // --- Step 8: Verify the STARK proof ---
@@ -158,9 +156,6 @@ contract StarkZkAceAccount is BaseAccount {
         }
 
         // --- Step 9: Advance the account-local zkNonce after a verified proof ---
-        // The contract does not recompute rp_com in Solidity. Instead, it relies on
-        // the verifier-accepted proof statement plus monotonic zkNonce progression.
-        // This keeps the on-chain checks aligned with what is actually enforced today.
         zkNonce++;
 
         // --- Step 10: Accept ---
@@ -208,12 +203,9 @@ contract StarkZkAceAccount is BaseAccount {
 
         bytes32 oldIdCom = idCom;
         idCom = pendingIdCom;
-        // HIGH-4 fix: Do NOT reset zkNonce. The nonce is monotonically increasing
-        // across identity rotations. Since rpCom = H(newIdCom, nonce), a proof
-        // generated for the old identity cannot produce a valid rpCom for the new
-        // identity (different idCom), regardless of the nonce value.
-        // Resetting would create a replay window where old proofs with nonce=0
-        // could theoretically match if rpCom collides (64-bit birthday = 2^32).
+        // Do NOT reset zkNonce. It is monotonically increasing across identity
+        // rotations, and the account checks both the stored idCom and current
+        // zkNonce before accepting a proof.
         pendingIdCom = bytes32(0);
         rotationUnlocksAt = 0;
         emit IdentityRotated(oldIdCom, idCom);

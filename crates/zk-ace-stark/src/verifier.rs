@@ -1,10 +1,10 @@
-//! ZK-ACE STARK Verifier (Rust native).
+//! ZK-ACE STARK v2 Verifier (Rust native).
 
-use winterfell::{verify, AcceptableOptions, Proof};
 use crate::air::ZkAcePublicInputs;
 use crate::prover::default_proof_options;
+use winterfell::{verify, AcceptableOptions, Proof};
 
-/// Verify a ZK-ACE STARK proof natively.
+/// Verify a ZK-ACE STARK v2 proof natively.
 pub fn verify_proof(proof: &Proof, public_inputs: &ZkAcePublicInputs) -> bool {
     use crate::keccak_hasher::KeccakHash;
     let acceptable = AcceptableOptions::OptionSet(vec![default_proof_options()]);
@@ -20,51 +20,51 @@ pub fn verify_proof(proof: &Proof, public_inputs: &ZkAcePublicInputs) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prover::{
-        compute_public_inputs, default_proof_options, HashChoice, ZkAceProver, ZkAceWitness,
-    };
-    use winterfell::math::fields::f64::BaseElement;
+    use crate::air::MODE_USEROP;
+    use crate::prover::{compute_public_inputs, default_proof_options, ZkAceProver, ZkAceWitness};
+    use winterfell::math::{fields::f64::BaseElement, FieldElement};
     use winterfell::Prover;
 
-    fn test_witness(hash_choice: HashChoice) -> (ZkAceWitness, [BaseElement; 4]) {
-        let witness = ZkAceWitness {
-            rev: BaseElement::new(0xDEAD_BEEF_CAFE_BABEu64),
-            salt: BaseElement::new(0x1234_5678_9ABC_DEF0u64),
-            alg_id: BaseElement::new(1),
-            ctx_domain: BaseElement::new(42161),
-            ctx_index: BaseElement::new(0),
-            nonce: BaseElement::new(0),
-            hash_choice,
-        };
+    fn test_witness() -> (ZkAceWitness, [BaseElement; 4]) {
+        let secret = [0x77u8; 32];
+        let witness = ZkAceWitness::from_secret_bytes(&secret, 42161, 0, MODE_USEROP);
         let tx_hash = [
-            BaseElement::new(0xAAAAu64), BaseElement::new(0xBBBBu64),
-            BaseElement::new(0xCCCCu64), BaseElement::new(0xDDDDu64),
+            BaseElement::new(0xAAAAu64),
+            BaseElement::new(0xBBBBu64),
+            BaseElement::new(0xCCCCu64),
+            BaseElement::new(0xDDDDu64),
         ];
         (witness, tx_hash)
     }
 
     #[test]
-    fn prove_verify_round_trip() {
-        for hash_choice in [HashChoice::RescuePrime, HashChoice::Poseidon2] {
-            let (witness, tx_hash) = test_witness(hash_choice);
-            let public_inputs = compute_public_inputs(&witness, tx_hash);
-            let prover = ZkAceProver::new(default_proof_options());
-            let trace = prover.build_trace(&witness, &public_inputs);
-            let proof = prover.prove(trace).expect("Proof generation failed");
-            assert!(verify_proof(&proof, &public_inputs), "STARK proof must verify");
-        }
-    }
-
-    #[test]
-    fn wrong_public_inputs_fail() {
-        let (witness, tx_hash) = test_witness(HashChoice::Poseidon2);
+    fn prove_verify_round_trip_and_context_binding() {
+        let (witness, tx_hash) = test_witness();
         let public_inputs = compute_public_inputs(&witness, tx_hash);
-        let prover = ZkAceProver::new(default_proof_options());
-        let trace = prover.build_trace(&witness, &public_inputs);
+        let prover = ZkAceProver::new(default_proof_options(), public_inputs.clone());
+        let trace = prover.build_trace(&witness);
         let proof = prover.prove(trace).expect("Proof generation failed");
 
-        let mut bad_inputs = public_inputs;
-        bad_inputs.id_com[0] = BaseElement::new(999);
-        assert!(!verify_proof(&proof, &bad_inputs), "Wrong public inputs must fail");
+        assert!(verify_proof(&proof, &public_inputs), "Valid proof must verify");
+
+        let mut bad_id = public_inputs.clone();
+        bad_id.id_com[0] += BaseElement::ONE;
+        assert!(!verify_proof(&proof, &bad_id), "Wrong id_com must fail");
+
+        let mut bad_nonce = public_inputs.clone();
+        bad_nonce.nonce += BaseElement::ONE;
+        assert!(!verify_proof(&proof, &bad_nonce), "Wrong nonce must fail");
+
+        let mut bad_domain = public_inputs.clone();
+        bad_domain.domain += BaseElement::ONE;
+        assert!(!verify_proof(&proof, &bad_domain), "Wrong domain must fail");
+
+        let mut bad_hash = public_inputs.clone();
+        bad_hash.user_op_hash[0] += BaseElement::ONE;
+        assert!(!verify_proof(&proof, &bad_hash), "Wrong hash must fail");
+
+        let mut bad_mode = public_inputs;
+        bad_mode.mode = BaseElement::ONE;
+        assert!(!verify_proof(&proof, &bad_mode), "Wrong mode must fail");
     }
 }

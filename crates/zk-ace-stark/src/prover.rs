@@ -1,93 +1,111 @@
-//! ZK-ACE STARK Prover — 128-bit post-quantum via 4-element commitments.
+//! ZK-ACE STARK v2 Prover — True Zero-Knowledge with 256-Bit Secret & CSPRNG Blinding.
 
 use winterfell::{
-    math::{fields::f64::BaseElement, FieldElement},
+    math::{fields::f64::BaseElement, FieldElement, StarkField},
     matrix::ColMatrix,
     AuxRandElements, BatchingMethod, CompositionPoly, CompositionPolyTrace,
-    ConstraintCompositionCoefficients, DefaultConstraintCommitment,
-    DefaultConstraintEvaluator, DefaultTraceLde, PartitionOptions,
-    ProofOptions, Prover, StarkDomain, TraceInfo, TracePolyTable, TraceTable,
+    ConstraintCompositionCoefficients, DefaultConstraintCommitment, DefaultConstraintEvaluator,
+    DefaultTraceLde, PartitionOptions, ProofOptions, Prover, StarkDomain, TraceInfo,
+    TracePolyTable, TraceTable,
 };
+use zeroize::Zeroize;
 
-use crate::air::{ZkAceAir, ZkAcePublicInputs, TRACE_LENGTH, TRACE_WIDTH};
-use crate::poseidon2::poseidon2_hash_full;
-use crate::rescue::rescue_hash_full;
+use crate::air::{
+    ZkAceAir, ZkAcePublicInputs, POSEIDON2_FINAL_ROW, TRACE_LENGTH, TRACE_WIDTH,
+};
+use crate::poseidon2::{poseidon2_hash_full, poseidon2_permutation_trace, POSEIDON2_TRACE_LEN};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HashChoice {
-    RescuePrime,
-    Poseidon2,
+/// Private 256-bit witness for ZK-ACE STARK v2 (4 Goldilocks elements).
+/// Zeroized automatically on Drop; no Clone/Debug to prevent secret leakage.
+pub struct ZkAceWitness {
+    rev_raw: [u64; 4],
+    pub domain: BaseElement,
+    pub nonce: BaseElement,
+    pub mode: BaseElement,
 }
 
-impl Default for HashChoice {
-    fn default() -> Self {
-        Self::Poseidon2
+impl Drop for ZkAceWitness {
+    fn drop(&mut self) {
+        self.rev_raw.zeroize();
     }
 }
 
-impl HashChoice {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::RescuePrime => "rescue",
-            Self::Poseidon2 => "poseidon2",
+impl ZkAceWitness {
+    /// Construct from 4 canonical Goldilocks secret limbs (256-bit preimage -> 128-bit PQ security).
+    pub fn new(rev: [BaseElement; 4], domain: u64, nonce: u64, mode: u64) -> Self {
+        Self {
+            rev_raw: [
+                rev[0].as_int(),
+                rev[1].as_int(),
+                rev[2].as_int(),
+                rev[3].as_int(),
+            ],
+            domain: BaseElement::new(domain),
+            nonce: BaseElement::new(nonce),
+            mode: BaseElement::new(mode),
         }
     }
-}
 
-fn hash_full(hash_choice: HashChoice, inputs: &[BaseElement]) -> [BaseElement; 4] {
-    match hash_choice {
-        HashChoice::RescuePrime => rescue_hash_full(inputs),
-        HashChoice::Poseidon2 => poseidon2_hash_full(inputs),
+    /// Construct from 32-byte secret key material (e.g. PBKDF2 output).
+    /// Each 8-byte BE chunk is reduced into Goldilocks (full 256-bit entropy preserved).
+    pub fn from_secret_bytes(secret: &[u8; 32], domain: u64, nonce: u64, mode: u64) -> Self {
+        let rev = secret_bytes_to_elements(secret);
+        Self::new(rev, domain, nonce, mode)
+    }
+
+    pub fn rev_elements(&self) -> [BaseElement; 4] {
+        [
+            BaseElement::new(self.rev_raw[0]),
+            BaseElement::new(self.rev_raw[1]),
+            BaseElement::new(self.rev_raw[2]),
+            BaseElement::new(self.rev_raw[3]),
+        ]
     }
 }
 
-/// Private witness for ZK-ACE STARK proof.
-/// Private witness — no Clone/Debug to prevent REV leakage.
-pub struct ZkAceWitness {
-    pub rev: BaseElement,
-    pub salt: BaseElement,
-    pub alg_id: BaseElement,
-    pub ctx_domain: BaseElement,
-    pub ctx_index: BaseElement,
-    pub nonce: BaseElement,
-    pub hash_choice: HashChoice,
+/// Convert 32 secret bytes into 4 canonical Goldilocks field elements (preserving all 256 bits).
+pub fn secret_bytes_to_elements(bytes: &[u8; 32]) -> [BaseElement; 4] {
+    [
+        BaseElement::new(u64::from_be_bytes(bytes[0..8].try_into().unwrap())),
+        BaseElement::new(u64::from_be_bytes(bytes[8..16].try_into().unwrap())),
+        BaseElement::new(u64::from_be_bytes(bytes[16..24].try_into().unwrap())),
+        BaseElement::new(u64::from_be_bytes(bytes[24..32].try_into().unwrap())),
+    ]
 }
 
-fn derive_commitments(
-    witness: &ZkAceWitness,
-) -> ([BaseElement; 4], [BaseElement; 4], [BaseElement; 4]) {
-    let id_com = hash_full(
-        witness.hash_choice,
-        &[witness.rev, witness.salt, witness.ctx_domain],
-    );
-
-    let derived_key = hash_full(
-        witness.hash_choice,
-        &[witness.rev, witness.alg_id, witness.ctx_domain, witness.ctx_index],
-    );
-    let target = hash_full(witness.hash_choice, &derived_key);
-
-    let rp_com = hash_full(
-        witness.hash_choice,
-        &[id_com[0], id_com[1], id_com[2], id_com[3], witness.nonce],
-    );
-
-    (id_com, target, rp_com)
+/// Compute chain-agnostic 256-bit identity commitment:
+/// id_com = Poseidon2_8([REV_0, REV_1, REV_2, REV_3, 0, 0, 0, 0])[0..4].
+pub fn derive_id_commitment(rev: &[BaseElement; 4]) -> [BaseElement; 4] {
+    poseidon2_hash_full(rev)
 }
 
-/// Compute public inputs from witness using the selected 4-element hash.
+/// Compute public inputs from witness and 32-byte message hash limbs.
 pub fn compute_public_inputs(
     witness: &ZkAceWitness,
-    tx_hash: [BaseElement; 4],
+    user_op_hash: [BaseElement; 4],
 ) -> ZkAcePublicInputs {
-    let (id_com, target, rp_com) = derive_commitments(witness);
+    let rev = witness.rev_elements();
+    let id_com = derive_id_commitment(&rev);
 
     ZkAcePublicInputs {
         id_com,
-        target,
-        rp_com,
-        domain: witness.ctx_domain,
-        tx_hash,
+        nonce: witness.nonce,
+        domain: witness.domain,
+        user_op_hash,
+        mode: witness.mode,
+    }
+}
+
+/// Sample a uniform Goldilocks element from OS/browser CSPRNG via rejection sampling.
+fn random_goldilocks_element() -> BaseElement {
+    let modulus = BaseElement::MODULUS;
+    let mut buf = [0u8; 8];
+    loop {
+        getrandom::getrandom(&mut buf).expect("CSPRNG failure while blinding STARK trace");
+        let val = u64::from_le_bytes(buf);
+        if val < modulus {
+            return BaseElement::new(val);
+        }
     }
 }
 
@@ -95,53 +113,63 @@ pub fn compute_public_inputs(
 
 pub struct ZkAceProver {
     options: ProofOptions,
+    public_inputs: ZkAcePublicInputs,
 }
 
 impl ZkAceProver {
-    pub fn new(options: ProofOptions) -> Self {
-        Self { options }
+    pub fn new(options: ProofOptions, public_inputs: ZkAcePublicInputs) -> Self {
+        Self {
+            options,
+            public_inputs,
+        }
     }
 
-    pub fn build_trace(
-        &self,
-        witness: &ZkAceWitness,
-        public_inputs: &ZkAcePublicInputs,
-    ) -> TraceTable<BaseElement> {
+    /// Build the 8-column x 128-row true-ZK execution trace:
+    /// - Rows 0..32: Poseidon2_8 permutation of [REV_0..3, 0, 0, 0, 0]
+    /// - Rows 32..128: 96 fresh CSPRNG uniform random Goldilocks rows per column
+    pub fn build_trace(&self, witness: &ZkAceWitness) -> TraceTable<BaseElement> {
         let mut trace = TraceTable::new(TRACE_WIDTH, TRACE_LENGTH);
+        let rev = witness.rev_elements();
 
-        let (id_com, target, rp_com) = derive_commitments(witness);
+        let mut rows = poseidon2_permutation_trace([
+            rev[0],
+            rev[1],
+            rev[2],
+            rev[3],
+            BaseElement::ZERO,
+            BaseElement::ZERO,
+            BaseElement::ZERO,
+            BaseElement::ZERO,
+        ]);
+
+        // Pre-sample 96 uniform CSPRNG blinding rows (8 * 96 = 768 field elements)
+        let mut blind_rows = [[BaseElement::ZERO; TRACE_WIDTH]; TRACE_LENGTH - POSEIDON2_TRACE_LEN];
+        for row in &mut blind_rows {
+            for col in row.iter_mut() {
+                *col = random_goldilocks_element();
+            }
+        }
 
         trace.fill(
             |state| {
-                // cols 0-3: id_com (4 elements)
-                state[0] = id_com[0];
-                state[1] = id_com[1];
-                state[2] = id_com[2];
-                state[3] = id_com[3];
-                // cols 4-7: target (4 elements)
-                state[4] = target[0];
-                state[5] = target[1];
-                state[6] = target[2];
-                state[7] = target[3];
-                // cols 8-11: rp_com (4 elements)
-                state[8] = rp_com[0];
-                state[9] = rp_com[1];
-                state[10] = rp_com[2];
-                state[11] = rp_com[3];
-                // col 12: ctx_domain
-                state[12] = witness.ctx_domain;
-                // cols 13-16: tx_hash (4 elements)
-                state[13] = public_inputs.tx_hash[0];
-                state[14] = public_inputs.tx_hash[1];
-                state[15] = public_inputs.tx_hash[2];
-                state[16] = public_inputs.tx_hash[3];
-                // col 17: step counter
-                state[17] = BaseElement::ZERO;
+                state.copy_from_slice(&rows[0]);
             },
-            |_, state| {
-                state[17] += BaseElement::ONE;
+            |step, state| {
+                let next_row = step + 1;
+                if next_row < POSEIDON2_TRACE_LEN {
+                    state.copy_from_slice(&rows[next_row]);
+                } else {
+                    state.copy_from_slice(&blind_rows[next_row - POSEIDON2_TRACE_LEN]);
+                }
             },
         );
+
+        // Zeroize intermediate witness rows immediately
+        for row in &mut rows {
+            for elem in row.iter_mut() {
+                *elem = BaseElement::ZERO;
+            }
+        }
 
         trace
     }
@@ -162,13 +190,15 @@ impl Prover for ZkAceProver {
         DefaultConstraintEvaluator<'a, Self::Air, E>;
 
     fn get_pub_inputs(&self, trace: &Self::Trace) -> ZkAcePublicInputs {
-        ZkAcePublicInputs {
-            id_com: [trace.get(0, 0), trace.get(1, 0), trace.get(2, 0), trace.get(3, 0)],
-            target: [trace.get(4, 0), trace.get(5, 0), trace.get(6, 0), trace.get(7, 0)],
-            rp_com: [trace.get(8, 0), trace.get(9, 0), trace.get(10, 0), trace.get(11, 0)],
-            domain: trace.get(12, 0),
-            tx_hash: [trace.get(13, 0), trace.get(14, 0), trace.get(15, 0), trace.get(16, 0)],
+        // Sanity check that trace matches committed id_com at row 31
+        for i in 0..4 {
+            assert_eq!(
+                trace.get(i, POSEIDON2_FINAL_ROW),
+                self.public_inputs.id_com[i],
+                "trace row 31 id_com mismatch"
+            );
         }
+        self.public_inputs.clone()
     }
 
     fn options(&self) -> &ProofOptions {
@@ -176,39 +206,53 @@ impl Prover for ZkAceProver {
     }
 
     fn new_trace_lde<E: FieldElement<BaseField = Self::BaseField>>(
-        &self, trace_info: &TraceInfo, main_trace: &ColMatrix<Self::BaseField>,
-        domain: &StarkDomain<Self::BaseField>, partition_option: PartitionOptions,
+        &self,
+        trace_info: &TraceInfo,
+        main_trace: &ColMatrix<Self::BaseField>,
+        domain: &StarkDomain<Self::BaseField>,
+        partition_option: PartitionOptions,
     ) -> (Self::TraceLde<E>, TracePolyTable<E>) {
         DefaultTraceLde::new(trace_info, main_trace, domain, partition_option)
     }
 
     fn build_constraint_commitment<E: FieldElement<BaseField = Self::BaseField>>(
-        &self, composition_poly_trace: CompositionPolyTrace<E>,
+        &self,
+        composition_poly_trace: CompositionPolyTrace<E>,
         num_constraint_composition_columns: usize,
-        domain: &StarkDomain<Self::BaseField>, partition_options: PartitionOptions,
+        domain: &StarkDomain<Self::BaseField>,
+        partition_options: PartitionOptions,
     ) -> (Self::ConstraintCommitment<E>, CompositionPoly<E>) {
         DefaultConstraintCommitment::new(
-            composition_poly_trace, num_constraint_composition_columns, domain, partition_options,
+            composition_poly_trace,
+            num_constraint_composition_columns,
+            domain,
+            partition_options,
         )
     }
 
     fn new_evaluator<'a, E: FieldElement<BaseField = Self::BaseField>>(
-        &self, air: &'a Self::Air, aux_rand_elements: Option<AuxRandElements<E>>,
+        &self,
+        air: &'a Self::Air,
+        aux_rand_elements: Option<AuxRandElements<E>>,
         composition_coefficients: ConstraintCompositionCoefficients<E>,
     ) -> Self::ConstraintEvaluator<'a, E> {
         DefaultConstraintEvaluator::new(air, aux_rand_elements, composition_coefficients)
     }
 }
 
-/// Proof options: 128-bit post-quantum security.
+/// Proof options for STARK v2:
+/// - 36 FRI queries, blowup 16 (LDE domain 2048), 20-bit PoW grinding
+/// - Quadratic Goldilocks extension
+/// - FRI folding factor 4, max remainder degree 31 => 1 FRI layer + 32-coeff remainder
+/// - Trace has 96 CSPRNG blinding rows > max revealed evals (2 OOD + 36 trace + 36 shifted = 74)
 pub fn default_proof_options() -> ProofOptions {
     ProofOptions::new(
-        44,  // queries: ceil(128/3) = 43, +1 for margin
-        8,   // blowup factor
-        20,  // grinding factor (20-bit PoW)
+        36, // queries: 36 * 4 + 20 = 164 conjectured bits (92 Johnson bound)
+        16, // blowup factor (LDE = 128 * 16 = 2048)
+        20, // grinding factor (20-bit PoW)
         winterfell::FieldExtension::Quadratic,
-        8,   // FRI folding factor
-        31,  // FRI max remainder polynomial degree
+        4,  // FRI folding factor = 4 (1 folding layer: 2048 -> 512)
+        31, // FRI max remainder poly degree = 31 (32 coeffs = 512 B)
         BatchingMethod::Linear,
         BatchingMethod::Linear,
     )
@@ -217,19 +261,12 @@ pub fn default_proof_options() -> ProofOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::air::MODE_USEROP;
     use winterfell::Trace as _;
 
-    fn test_witness(hash_choice: HashChoice) -> (ZkAceWitness, ZkAcePublicInputs) {
-        let witness = ZkAceWitness {
-            rev: BaseElement::new(0xDEAD_BEEF_CAFE_BABEu64),
-            salt: BaseElement::new(0x1234_5678_9ABC_DEF0u64),
-            alg_id: BaseElement::new(1),
-            ctx_domain: BaseElement::new(42161),
-            ctx_index: BaseElement::new(0),
-            nonce: BaseElement::new(0),
-            hash_choice,
-        };
-        // tx_hash: keccak256 split into 4 Goldilocks elements
+    fn test_witness() -> (ZkAceWitness, ZkAcePublicInputs) {
+        let secret = [0x42u8; 32];
+        let witness = ZkAceWitness::from_secret_bytes(&secret, 42161, 0, MODE_USEROP);
         let tx_hash = [
             BaseElement::new(0xAAAA_BBBB_CCCC_DDDDu64),
             BaseElement::new(0x1111_2222_3333_4444u64),
@@ -241,41 +278,27 @@ mod tests {
     }
 
     #[test]
-    fn build_trace_succeeds() {
-        for hash_choice in [HashChoice::RescuePrime, HashChoice::Poseidon2] {
-            let (witness, public_inputs) = test_witness(hash_choice);
-            let prover = ZkAceProver::new(default_proof_options());
-            let trace = prover.build_trace(&witness, &public_inputs);
-            assert_eq!(trace.width(), TRACE_WIDTH);
-            assert_eq!(trace.length(), TRACE_LENGTH);
-        }
+    fn build_trace_succeeds_and_is_randomized() {
+        let (witness, public_inputs) = test_witness();
+        let prover = ZkAceProver::new(default_proof_options(), public_inputs);
+        let t1 = prover.build_trace(&witness);
+        let t2 = prover.build_trace(&witness);
+        assert_eq!(t1.width(), TRACE_WIDTH);
+        assert_eq!(t1.length(), TRACE_LENGTH);
+        // Active Poseidon2 rows are identical
+        assert_eq!(t1.get(0, 0), t2.get(0, 0));
+        assert_eq!(t1.get(0, 31), t2.get(0, 31));
+        // Blinding rows 32..128 MUST be distinct random values
+        assert_ne!(t1.get(0, 32), t2.get(0, 32));
+        assert_ne!(t1.get(0, 127), t2.get(0, 127));
     }
 
     #[test]
-    fn prove_and_get_proof_size() {
-        for hash_choice in [HashChoice::RescuePrime, HashChoice::Poseidon2] {
-            let (witness, public_inputs) = test_witness(hash_choice);
-            let prover = ZkAceProver::new(default_proof_options());
-            let trace = prover.build_trace(&witness, &public_inputs);
-            let proof = prover.prove(trace).expect("Proof generation failed");
-            let proof_bytes = proof.to_bytes();
-            println!(
-                "STARK proof size for {} commitments: {} bytes ({:.1} KB)",
-                hash_choice.as_str(),
-                proof_bytes.len(),
-                proof_bytes.len() as f64 / 1024.0
-            );
-            assert!(proof_bytes.len() < 300_000, "Proof should be under 300 KB");
-        }
-    }
-
-    #[test]
-    fn public_inputs_change_with_hash_choice() {
-        let (_, rescue_public_inputs) = test_witness(HashChoice::RescuePrime);
-        let (_, poseidon2_public_inputs) = test_witness(HashChoice::Poseidon2);
-
-        assert_ne!(rescue_public_inputs.id_com, poseidon2_public_inputs.id_com);
-        assert_ne!(rescue_public_inputs.target, poseidon2_public_inputs.target);
-        assert_ne!(rescue_public_inputs.rp_com, poseidon2_public_inputs.rp_com);
+    fn prove_and_verify_v2_native() {
+        let (witness, public_inputs) = test_witness();
+        let prover = ZkAceProver::new(default_proof_options(), public_inputs.clone());
+        let trace = prover.build_trace(&witness);
+        let proof = prover.prove(trace).expect("Proof generation failed");
+        assert!(crate::verifier::verify_proof(&proof, &public_inputs));
     }
 }

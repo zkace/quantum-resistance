@@ -270,8 +270,8 @@ blockquote.tcb{border-left-color:var(--cyan)}
 </ul>
 
 <h2>6. Independent Reproduction</h2>
-<p>Reproduce all 42 Lean 4 theorems, the fail-closed <code>#print axioms</code> kernel check, the 25-check Source-to-Model Sync Gate, Solc compilation, all 20 Halmos Z3 bytecode proofs, and the full Foundry suite in a single command:</p>
-<pre><code>git clone https://github.com/zkace/quantum-resistance.git
+<p>The public source includes 41 of the original 42 Lean results. The omitted result concerns retired v1 contracts. The verification script also runs the axiom audit, the source correspondence checks, the Halmos suite and the Foundry tests.</p>
+<pre><code>git clone --recurse-submodules https://github.com/zkace/quantum-resistance.git
 cd quantum-resistance
 ./formal/verify-all.sh</code></pre>
 <p>See <a href="https://github.com/zkace/quantum-resistance/blob/main/docs/formal-verification.md" target="_blank"><code>docs/formal-verification.md</code></a> and <a href="https://github.com/zkace/quantum-resistance/tree/main/formal/lean" target="_blank"><code>formal/lean/</code></a> for full proof sources.</p>

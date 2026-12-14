@@ -1,6 +1,6 @@
 /-
   ZK-ACE v2 — Formal Verification of Goldilocks Field Arithmetic, Quadratic Extension
-  `Fp[t] / (t^2 - t + 2)` (Matching `GoldilocksField.sol` Verbatim), and STARK v2 Anti-CRT Soundness
+  `Fp[t] / (t^2 - t + 2)` (Matching `GoldilocksField.sol` Verbatim), and STARK v2 canonical encoding
   Zero `sorry`, zero custom axioms (pure Lean 4 core).
 -/
 
@@ -15,9 +15,7 @@ theorem P_pos : 0 < P := by decide
 
 theorem P_lt_u64 : P < 2 ^ 64 := by decide
 
-/-- StarkVerifierV2 Anti-CRT Soundness Theorem:
-    Enforcing strict canonicality `a < P` and `b < P` on packed 8-byte inputs
-    makes 64-bit hashing equality, mod-P field equality, and integer equality strictly identical. -/
+/-- Canonical v2 field elements have unique encodings. -/
 theorem v2_canonical_eliminates_crt (a b : Nat) (ha : a < P) (hb : b < P) :
     (a % (2 ^ 64) = b % (2 ^ 64) ↔ a = b) ∧ (a % P = b % P ↔ a = b) := by
   have ha64 : a < 2 ^ 64 := Nat.lt_trans ha P_lt_u64

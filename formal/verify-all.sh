@@ -2,23 +2,23 @@
 # ==============================================================================
 # ZK-ACE v2 — Reproducible Formal Verification & Contract Proof Runner
 # ==============================================================================
-# Independently reproduces BOTH formal verification layers plus source sync & Foundry:
-#   1. Lean 4 (v4.36.0): builds all 41 theorems (pure Lean 4 core)
-#   2. Lean 4 Kernel Audit: executes `#print axioms` on all 41 theorems and
-#      FAILS CLOSED if `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler`,
-#      or ANY custom axiom appears outside {propext, Classical.choice, Quot.sound}
-#   3. Source-to-Model Sync Gate (`formal/check-correspondence.py`): mechanically
-#      checks every Solidity/Yul constant, mask, domain tag & bound vs Lean 4
-#   4. Solc 0.8.28 (Cancun): builds exact deployment bytecode in `contracts/out`
-#   5. Halmos 0.3.3 + Z3: symbolically proves all 20 EVM bytecode properties
-#      directly on `contracts/out` (zero profile divergence, zero timeouts)
-#   6. Foundry: runs the full concrete, differential, multisig & 128k-call invariant suites
-# ==============================================================================
-
+# Lean proofs and axiom inventory, selected source checks, symbolic tests
+# with Z3, and offline Foundry tests. No deployment or public RPC required.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export PATH="${HOME}/.elan/bin:${HOME}/.venvs/fv/bin:${HOME}/.foundry/bin:${HOME}/.cargo/bin:${PATH}"
+cd "$REPO_ROOT"
+require_internal=false
+if [[ $# -eq 1 && $1 == --require-internal ]]; then
+  require_internal=true
+elif [[ $# -ne 0 ]]; then
+  echo "Usage: ./formal/verify-all.sh [--require-internal]" >&2
+  exit 2
+fi
+export FOUNDRY_OFFLINE=true
+export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-2}"
+export LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-2}"
+export FOUNDRY_OUT="${FOUNDRY_OUT:-contracts/out}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -42,51 +42,31 @@ AUDIT_OUTPUT="$(
 )"
 echo "${AUDIT_OUTPUT}"
 
-# Fail closed unless ALL 41 theorems are printed and ONLY standard Lean 4 core
-# axioms appear (no sorryAx, no Lean.ofReduceBool, no custom axioms).
-python3 - "${AUDIT_OUTPUT}" <<'PY'
-import re, sys
+printf '%s\n' "$AUDIT_OUTPUT" | python3 -B formal/check-axioms.py
+python3 -B formal/test_axioms.py
 
-output = sys.argv[1]
-allowed = {"propext", "Classical.choice", "Quot.sound"}
-lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
-
-checked = 0
-for ln in lines:
-    m_none = re.match(r"^'([^']+)' does not depend on any axioms$", ln)
-    if m_none:
-        checked += 1
-        continue
-    m_ax = re.match(r"^'([^']+)' depends on axioms: \[([^\]]*)\]$", ln)
-    if m_ax:
-        thm = m_ax.group(1)
-        axs = {a.strip() for a in m_ax.group(2).split(",") if a.strip()}
-        disallowed = axs - allowed
-        if disallowed:
-            print(f"FAIL: Theorem {thm} depends on disallowed axiom(s): {sorted(disallowed)}", file=sys.stderr)
-            sys.exit(1)
-        checked += 1
-        continue
-    print(f"FAIL: Unexpected line in AxiomAudit output: {ln}", file=sys.stderr)
-    sys.exit(1)
-
-if checked != 41:
-    print(f"FAIL: Expected 41 audited theorems, found {checked}", file=sys.stderr)
-    sys.exit(1)
-
-print(f"PASS: All {checked}/41 Lean 4 theorems verified with ZERO sorryAx, ZERO compiler-trust axioms, and ZERO custom axioms.")
-PY
+# Local evidence is separate from the public library and its 56 required results.
+extra=formal/internal/RetiredRegression.lean
+if [[ -e "$extra" || -L "$extra" ]]; then
+  (cd formal/lean && lake env lean "$REPO_ROOT/$extra") | python3 -B formal/check-axioms.py --internal
+elif [[ "$require_internal" == true ]]; then
+  echo "Missing required internal regression" >&2
+  exit 1
+else
+  echo "Public checkout. No additional local regression present."
+fi
 
 echo ""
 echo -e "${BOLD}${CYAN}=== [3/6] Solidity/Yul <-> Lean 4 Source Correspondence Gate ===${NC}"
 python3 "${REPO_ROOT}/formal/check-correspondence.py"
+python3 -B "${REPO_ROOT}/formal/test_correspondence.py"
 
 echo ""
-echo -e "${BOLD}${CYAN}=== [4/6] Foundry Compilation (Solc 0.8.28 Cancun Bytecode) ===${NC}"
+echo -e "${BOLD}${CYAN}=== [4/6] Foundry Compilation (Solc 0.8.28 Prague Bytecode) ===${NC}"
 command -v forge >/dev/null 2>&1 || { echo -e "${RED}Missing forge (install Foundry).${NC}"; exit 1; }
 (
   cd "${REPO_ROOT}"
-  forge build --sizes
+  forge build --offline --ast --sizes
 )
 
 echo ""
@@ -95,14 +75,34 @@ command -v halmos >/dev/null 2>&1 || { echo -e "${RED}Missing halmos (install ha
 halmos --version
 (
   cd "${REPO_ROOT}"
-  halmos --forge-build-out contracts/out --contract ZkAceV2SymTest --solver-timeout-assertion 30000
+  z3 --version
+  log=$(mktemp)
+  trap 'rm -- "$log"' EXIT
+  halmos --solver-command "$(command -v z3)" --solver-threads 2 \
+    --forge-build-out "$FOUNDRY_OUT" --contract ZkAceV2SymTest \
+    --solver-timeout-assertion 30000 | tee "$log"
+  python3 - "$log" <<'PY'
+from pathlib import Path
+import re, sys, hashlib
+out = re.sub(r"\x1b\[[0-9;]*m", "", Path(sys.argv[1]).read_text())
+expected = re.findall(r"function (check_\w+)\(", Path("contracts/test/ZkAceV2.sym.t.sol").read_text())
+passed = re.findall(r"^\[PASS\] (check_\w+)\(", out, re.M)
+if hashlib.sha256("\n".join(sorted(expected)).encode()).hexdigest() != "25ceb3fb2e496dea0ff1a9e80e121e1f7fcc535b6fd733b79df496ed30e68d23":
+    sys.exit("FAIL: Symbolic test names changed")
+if len(set(expected)) != 25 or sorted(expected) != sorted(passed) or re.search(r"bounds: \[[^\]]", out):
+    sys.exit("FAIL: Expected all 25 symbolic tests to pass without reported loop bounds")
+PY
 )
 
 echo ""
 echo -e "${BOLD}${CYAN}=== [6/6] Foundry Unit, Multisig, Differential & Invariant Test Suite ===${NC}"
 (
   cd "${REPO_ROOT}"
-  forge test --no-match-path 'contracts/test/*sym*.sol' --no-dynamic-test-linking
+  log=$(mktemp)
+  trap 'rm -- "$log"' EXIT
+  forge test --offline --no-match-path 'contracts/test/*sym*.sol' --no-dynamic-test-linking | tee "$log"
+  python3 -B formal/check-foundry.py < "$log"
+  python3 -B formal/test_foundry.py < "$log"
 )
 
 echo ""

@@ -1,6 +1,10 @@
 //! Pure Post-Quantum SPHINCS- C7 Keypair, Signing, and Verification.
 //!
-//! Zero elliptic curves. Zero trusted setup. Zeroize-on-drop for all secret material.
+//! Zero elliptic curves. Zero trusted setup. Stored signing keys use ZeroizeOnDrop.
+//! Supports `#![no_std]` with `--no-default-features` via `SphincsCompactSigner` for
+//! constrained Secure Elements (e.g., Ledger ST33 / `ledger-device-rust-sdk`).
+
+#![cfg_attr(not(feature = "std"), no_std)]
 
 pub mod fors;
 pub mod hash;
@@ -17,8 +21,192 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 type HmacSha512 = Hmac<Sha512>;
 
+fn derive_seed_keys(master_seed: &[u8]) -> Result<(U256, U256, U256), &'static str> {
+    if master_seed.len() < 32 {
+        return Err("master seed must be at least 32 bytes");
+    }
+
+    let mut mac =
+        HmacSha512::new_from_slice(KDF_SALT_V2).map_err(|_| "HMAC-SHA512 init failed")?;
+    mac.update(master_seed);
+    let mut derived = mac.finalize().into_bytes();
+
+    // Separate 256-bit preimages for pk_seed (public, 128-bit) and sk_seed (secret, 256-bit)
+    let mut pk_buf = [0u8; 7 + 32];
+    pk_buf[0..7].copy_from_slice(b"pk_seed");
+    pk_buf[7..39].copy_from_slice(&derived[0..32]);
+    let pk_seed = hash::mask_n(hash::keccak256(&pk_buf));
+
+    let mut sk_buf = [0u8; 7 + 32];
+    sk_buf[0..7].copy_from_slice(b"sk_seed");
+    sk_buf[7..39].copy_from_slice(&derived[32..64]);
+    let sk_seed = hash::keccak256(&sk_buf);
+
+    // FIPS 205 key isolation: dedicated sk_prf for randomizer R grinding, separate from sk_seed
+    let mut prf_buf = [0u8; 6 + 32];
+    prf_buf[0..6].copy_from_slice(b"sk_prf");
+    prf_buf[6..38].copy_from_slice(&derived[32..64]);
+    let sk_prf = hash::keccak256(&prf_buf);
+
+    derived.zeroize();
+    pk_buf.zeroize();
+    sk_buf.zeroize();
+    prf_buf.zeroize();
+
+    Ok((pk_seed, sk_seed, sk_prf))
+}
+
+/// Zero-heap, `#![no_std]`-compatible SPHINCS- C7 signer tailored for hardware Secure Elements
+/// (such as Ledger ST33 / `ledger-device-rust-sdk`).
+///
+/// Streams tree traversal without a cached top subtree. The traversal arrays
+/// alone do not measure peak stack use. Callers must also provide a full
+/// signature buffer. Device RAM, timing and firmware integration are untested.
+#[derive(ZeroizeOnDrop)]
+pub struct SphincsCompactSigner {
+    #[zeroize(skip)]
+    pk_seed: U256,
+    sk_seed: U256,
+    sk_prf: U256,
+    #[zeroize(skip)]
+    pk_root: U256,
+}
+
+impl SphincsCompactSigner {
+    /// Derive from a >= 32-byte master seed using zero heap allocations.
+    pub fn from_master_seed(master_seed: &[u8]) -> Result<Self, &'static str> {
+        let (pk_seed, sk_seed, sk_prf) = derive_seed_keys(master_seed)?;
+        let (_, pk_root) = merkle::stream_subtree_auth(pk_seed, sk_seed, 1, 0, 0);
+        if pk_seed == hash::ZERO || pk_root == hash::ZERO {
+            return Err("Degenerate SPHINCS- C7 keypair (zero pk_seed or pk_root)");
+        }
+        Ok(Self {
+            pk_seed,
+            sk_seed,
+            sk_prf,
+            pk_root,
+        })
+    }
+
+    /// Derive from a normalized mnemonic via PBKDF2-HMAC-SHA512 (600,000 iters) with zero heap allocs.
+    pub fn from_mnemonic(mnemonic: &str) -> Result<Self, &'static str> {
+        let mut derived = [0u8; 64];
+        pbkdf2_hmac::<Sha512>(mnemonic.as_bytes(), KDF_SALT_V2, KDF_ITERATIONS, &mut derived);
+        let res = Self::from_master_seed(&derived);
+        derived.zeroize();
+        res
+    }
+
+    pub fn commitment(&self) -> [u8; 32] {
+        hash::pack_commitment(self.pk_seed, self.pk_root)
+    }
+
+    pub fn pk_seed(&self) -> U256 {
+        self.pk_seed
+    }
+
+    pub fn pk_root(&self) -> U256 {
+        self.pk_root
+    }
+
+    /// Sign into a caller-supplied 3,704-byte buffer with zero heap allocations.
+    pub fn sign_with_domain_into(
+        &self,
+        message: &[u8; 32],
+        hmsg_domain: &[u8; 32],
+        out: &mut [u8; SIG_SIZE],
+    ) -> Result<(), &'static str> {
+        let msg = hash::u256_from_be(message);
+        let (r, digest) =
+            fors::grind_r_with_domain(self.pk_seed, self.sk_prf, self.pk_root, msg, hmsg_domain)?;
+        let ht_idx = (hash::u256_shr(&digest, K * A) & ((1u64 << H) - 1)) as usize;
+        let (fors_secrets, fors_auth_paths, fors_pk) =
+            fors::sign_fors(self.pk_seed, self.sk_seed, digest)?;
+
+        #[inline(always)]
+        fn push_n(dst: &mut [u8; SIG_SIZE], cursor: &mut usize, v: U256) {
+            dst[*cursor..*cursor + N].copy_from_slice(&hash::u256_to_be(v)[..N]);
+            *cursor += N;
+        }
+        #[inline(always)]
+        fn push_u32(dst: &mut [u8; SIG_SIZE], cursor: &mut usize, v: u32) {
+            dst[*cursor..*cursor + 4].copy_from_slice(&v.to_be_bytes());
+            *cursor += 4;
+        }
+
+        let mut cursor = 0usize;
+        push_n(out, &mut cursor, r);
+        for &s in &fors_secrets {
+            push_n(out, &mut cursor, s);
+        }
+        for path in &fors_auth_paths {
+            for &node in path {
+                push_n(out, &mut cursor, node);
+            }
+        }
+
+        // Layer 0 (bottom subtree)
+        let idx_leaf0 = ht_idx & ((1 << SUBTREE_H) - 1);
+        let idx_tree0 = (ht_idx >> SUBTREE_H) as u64;
+        let (sigma0, count0) =
+            wots::sign(self.pk_seed, self.sk_seed, 0, idx_tree0, idx_leaf0 as u32, fors_pk)?;
+        let (auth0, root0) =
+            merkle::stream_subtree_auth(self.pk_seed, self.sk_seed, 0, idx_tree0, idx_leaf0);
+        for &s in &sigma0 {
+            push_n(out, &mut cursor, s);
+        }
+        push_u32(out, &mut cursor, count0);
+        for &node in &auth0 {
+            push_n(out, &mut cursor, node);
+        }
+
+        // Layer 1 (top subtree — streamed traversal)
+        let idx_leaf1 = (idx_tree0 as usize) & ((1 << SUBTREE_H) - 1);
+        let (sigma1, count1) =
+            wots::sign(self.pk_seed, self.sk_seed, 1, 0, idx_leaf1 as u32, root0)?;
+        let (auth1, _root1) = merkle::stream_subtree_auth(self.pk_seed, self.sk_seed, 1, 0, idx_leaf1);
+        for &s in &sigma1 {
+            push_n(out, &mut cursor, s);
+        }
+        push_u32(out, &mut cursor, count1);
+        for &node in &auth1 {
+            push_n(out, &mut cursor, node);
+        }
+
+        debug_assert_eq!(cursor, SIG_SIZE);
+
+        if !verify_with_domain(&self.commitment(), message, out, hmsg_domain) {
+            return Err("SPHINCS- C7 self-verification failed");
+        }
+        Ok(())
+    }
+
+    pub fn sign_user_op_into(
+        &self,
+        chain_id: u64,
+        zk_nonce: u64,
+        user_op_hash: &[u8; 32],
+        out: &mut [u8; SIG_SIZE],
+    ) -> Result<(), &'static str> {
+        let msg = hash::u256_to_be(hash::domain_message_hash(chain_id, zk_nonce, user_op_hash));
+        self.sign_with_domain_into(&msg, &HMSG_DOMAIN_USEROP, out)
+    }
+
+    pub fn sign_eip1271_into(
+        &self,
+        chain_id: u64,
+        account: &[u8; 20],
+        digest: &[u8; 32],
+        out: &mut [u8; SIG_SIZE],
+    ) -> Result<(), &'static str> {
+        let msg = hash::u256_to_be(hash::eip1271_message_hash(chain_id, account, digest));
+        self.sign_with_domain_into(&msg, &HMSG_DOMAIN_EIP1271, out)
+    }
+}
+
 /// Secret keypair with cached top subtree for sub-second signing.
 /// Secret seed is automatically zeroized when dropped.
+#[cfg(feature = "std")]
 #[derive(ZeroizeOnDrop)]
 pub struct SphincsKeypair {
     #[zeroize(skip)]
@@ -31,40 +219,12 @@ pub struct SphincsKeypair {
     top_subtree: merkle::CachedSubtree,
 }
 
+#[cfg(feature = "std")]
 impl SphincsKeypair {
     /// Derive a pure post-quantum SPHINCS- C7 keypair from a 64-byte master seed
     /// (e.g., output of PBKDF2-HMAC-SHA512 on a 24-word BIP-39 mnemonic).
     pub fn from_master_seed(master_seed: &[u8]) -> Result<Self, String> {
-        if master_seed.len() < 32 {
-            return Err("master seed must be at least 32 bytes".into());
-        }
-
-        let mut mac = HmacSha512::new_from_slice(KDF_SALT_V2)
-            .map_err(|_| "HMAC-SHA512 init failed".to_string())?;
-        mac.update(master_seed);
-        let mut derived = mac.finalize().into_bytes();
-
-        // Separate 256-bit preimages for pk_seed (public, 128-bit) and sk_seed (secret, 256-bit)
-        let mut pk_buf = [0u8; 7 + 32];
-        pk_buf[0..7].copy_from_slice(b"pk_seed");
-        pk_buf[7..39].copy_from_slice(&derived[0..32]);
-        let pk_seed = hash::mask_n(hash::keccak256(&pk_buf));
-
-        let mut sk_buf = [0u8; 7 + 32];
-        sk_buf[0..7].copy_from_slice(b"sk_seed");
-        sk_buf[7..39].copy_from_slice(&derived[32..64]);
-        let sk_seed = hash::keccak256(&sk_buf);
-
-        // FIPS 205 key isolation: dedicated sk_prf for randomizer R grinding, separate from sk_seed
-        let mut prf_buf = [0u8; 6 + 32];
-        prf_buf[0..6].copy_from_slice(b"sk_prf");
-        prf_buf[6..38].copy_from_slice(&derived[32..64]);
-        let sk_prf = hash::keccak256(&prf_buf);
-
-        derived.zeroize();
-        pk_buf.zeroize();
-        sk_buf.zeroize();
-        prf_buf.zeroize();
+        let (pk_seed, sk_seed, sk_prf) = derive_seed_keys(master_seed).map_err(String::from)?;
 
         let top_subtree = merkle::CachedSubtree::build(pk_seed, sk_seed, 1, 0);
         let pk_root = top_subtree.root();
@@ -324,7 +484,7 @@ pub fn verify_eip1271(
     verify_with_domain(commitment, &msg, sig, &HMSG_DOMAIN_EIP1271)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
     use std::time::Instant;
@@ -393,6 +553,38 @@ mod tests {
     }
 
     #[test]
+    fn compact_no_std_signer_matches_cached_keypair_bit_for_bit() {
+        let seed = [0x42u8; 64];
+        let cached = SphincsKeypair::from_master_seed(&seed).expect("cached keygen");
+        let compact = SphincsCompactSigner::from_master_seed(&seed).expect("compact keygen");
+        assert_eq!(compact.commitment(), cached.commitment());
+
+        let msg = [0xCDu8; 32];
+        let cached_sig = cached.sign_user_op(42161, 7, &msg).expect("cached sign");
+        let mut compact_sig = [0u8; SIG_SIZE];
+        compact
+            .sign_user_op_into(42161, 7, &msg, &mut compact_sig)
+            .expect("compact sign");
+        assert_eq!(compact_sig.as_slice(), cached_sig.as_slice());
+        assert!(verify_user_op(&compact.commitment(), 42161, 7, &msg, &compact_sig));
+    }
+
+    #[test]
+    fn compact_eip1271_matches_cached_and_binds_the_account() {
+        // Reuse the existing compact signer unit-test fixture.
+        let seed = [0x42u8; 64];
+        let cached = SphincsKeypair::from_master_seed(&seed).unwrap();
+        let compact = SphincsCompactSigner::from_master_seed(&seed).unwrap();
+        let account = [0x11; 20];
+        let digest = [0xcc; 32];
+        let mut out = [0u8; SIG_SIZE];
+        compact.sign_eip1271_into(42161, &account, &digest, &mut out).unwrap();
+        assert_eq!(out.as_slice(), cached.sign_eip1271(42161, &account, &digest).unwrap());
+        assert!(verify_eip1271(&cached.commitment(), 42161, &account, &digest, &out));
+        assert!(!verify_eip1271(&cached.commitment(), 42161, &[0x22; 20], &digest, &out));
+    }
+
+    #[test]
     fn print_solidity_test_vector() {
         let kp = SphincsKeypair::from_master_seed(&[0x11u8; 64]).expect("keygen");
         let commitment = kp.commitment();
@@ -402,4 +594,22 @@ mod tests {
         println!("COMMITMENT=0x{}", hex::encode(commitment));
         println!("SIG_LEN={}", sig.len());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn verifies_public_contract_vectors_with_or_without_std() {
+    let mut commitment = [0u8; 32];
+    let mut signature = [0u8; SIG_SIZE];
+    macro_rules! fixture {
+        ($name:literal, $out:expr) => {{
+            let src = include_str!(concat!("../../../contracts/test/fixtures/sphincs/", $name, ".hex"));
+            hex::decode_to_slice(src.trim().strip_prefix("0x").unwrap(), $out).unwrap();
+        }};
+    }
+    fixture!("commitment", &mut commitment);
+    fixture!("sig_nonce0", &mut signature);
+    assert!(verify_user_op(&commitment, 42161, 0, &[0xaa; 32], &signature));
+    fixture!("sig_eip1271", &mut signature);
+    assert!(verify_eip1271(&commitment, 42161, &[0x11; 20], &[0xcc; 32], &signature));
 }

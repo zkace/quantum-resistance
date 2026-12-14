@@ -1,4 +1,4 @@
-import type { Address, Hex } from 'viem';
+import { isAddress, type Address, type Hex } from 'viem';
 import { ENTRYPOINT_V07, serializeUserOpV07 } from './encoding.js';
 import type { Erc7677PaymasterResult, UserOperationV07 } from './types.js';
 
@@ -60,28 +60,33 @@ export class ZkAcePaymaster {
     return result.result;
   }
 
-  private mergeResult(userOp: UserOperationV07, r: Record<string, any>): UserOperationV07 {
+  private mergeResult(userOp: UserOperationV07, r: Record<string, unknown>, final = true): UserOperationV07 {
+    if (!r || typeof r !== 'object') throw new Error('Missing sponsorship result.');
+    const address = r.paymaster ?? userOp.paymaster;
+    if (typeof address !== 'string' || !isAddress(address) || BigInt(address) === 0n ||
+        (userOp.paymaster && userOp.paymaster.toLowerCase() !== address.toLowerCase()) ||
+        (final && r.isFinal === false) ||
+        typeof r.paymasterData !== 'string' || !/^0x([0-9a-f]{2})*$/i.test(r.paymasterData)) {
+      throw new Error('Paymaster did not return valid sponsorship data.');
+    }
+    function gas(value: unknown, fallback: bigint, bits = 128) {
+      if (value == null) return fallback;
+      if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new Error('Inexact paymaster gas limit.');
+      if (!['string', 'bigint', 'number'].includes(typeof value)) throw new Error('Invalid paymaster gas limit.');
+      if (!/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(String(value))) throw new Error('Invalid paymaster gas limit.');
+      const n = BigInt(String(value));
+      if (n >= 1n << BigInt(bits)) throw new Error('Invalid paymaster gas limit.');
+      return n;
+    }
     return {
       ...userOp,
-      paymaster: (r.paymaster as Address) ?? userOp.paymaster,
-      paymasterData: (r.paymasterData as Hex) ?? userOp.paymasterData,
-      paymasterVerificationGasLimit:
-        r.paymasterVerificationGasLimit != null
-          ? BigInt(r.paymasterVerificationGasLimit)
-          : userOp.paymasterVerificationGasLimit,
-      paymasterPostOpGasLimit:
-        r.paymasterPostOpGasLimit != null
-          ? BigInt(r.paymasterPostOpGasLimit)
-          : userOp.paymasterPostOpGasLimit,
-      callGasLimit: r.callGasLimit != null ? BigInt(r.callGasLimit) : userOp.callGasLimit,
-      verificationGasLimit:
-        r.verificationGasLimit != null
-          ? BigInt(r.verificationGasLimit)
-          : userOp.verificationGasLimit,
-      preVerificationGas:
-        r.preVerificationGas != null
-          ? BigInt(r.preVerificationGas)
-          : userOp.preVerificationGas,
+      paymaster: address,
+      paymasterData: r.paymasterData as Hex,
+      paymasterVerificationGasLimit: gas(r.paymasterVerificationGasLimit, userOp.paymasterVerificationGasLimit ?? 100_000n),
+      paymasterPostOpGasLimit: gas(r.paymasterPostOpGasLimit, userOp.paymasterPostOpGasLimit ?? 50_000n),
+      callGasLimit: gas(r.callGasLimit, userOp.callGasLimit),
+      verificationGasLimit: gas(r.verificationGasLimit, userOp.verificationGasLimit),
+      preVerificationGas: gas(r.preVerificationGas, userOp.preVerificationGas, 256),
     };
   }
 
@@ -93,6 +98,9 @@ export class ZkAcePaymaster {
     chainId?: bigint,
     context?: Record<string, unknown>,
   ): Promise<{ userOp: UserOperationV07; isFinal: boolean; raw: Erc7677PaymasterResult }> {
+    if (chainId != null && this.chainId != null && this.chainId !== chainId) {
+      throw new Error('Configured paymaster chainId mismatch.');
+    }
     const cid = chainId ?? this.chainId;
     if (cid == null) {
       throw new Error('chainId is required for ERC-7677 pm_getPaymasterStubData.');
@@ -104,8 +112,8 @@ export class ZkAcePaymaster {
       context ?? this.context,
     ]);
     return {
-      userOp: this.mergeResult(userOp, r ?? {}),
-      isFinal: Boolean(r?.isFinal),
+      userOp: this.mergeResult(userOp, r ?? {}, false),
+      isFinal: r?.isFinal === true,
       raw: (r ?? {}) as Erc7677PaymasterResult,
     };
   }
@@ -118,6 +126,9 @@ export class ZkAcePaymaster {
     chainId?: bigint,
     context?: Record<string, unknown>,
   ): Promise<UserOperationV07> {
+    if (chainId != null && this.chainId != null && this.chainId !== chainId) {
+      throw new Error('Configured paymaster chainId mismatch.');
+    }
     const cid = chainId ?? this.chainId;
     if (cid == null) {
       throw new Error('chainId is required for ERC-7677 pm_getPaymasterData.');
@@ -141,6 +152,9 @@ export class ZkAcePaymaster {
     chainId?: bigint,
     context?: Record<string, unknown>,
   ): Promise<UserOperationV07> {
+    if (chainId != null && this.chainId != null && this.chainId !== chainId) {
+      throw new Error('Configured paymaster chainId mismatch.');
+    }
     const cid = chainId ?? this.chainId;
     if (cid != null) {
       try {

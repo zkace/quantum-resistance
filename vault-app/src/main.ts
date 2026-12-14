@@ -3,14 +3,19 @@
 // ============================================================
 //
 // Pure client-side ERC-4337 v0.7 smart account wallet.
-// - Default validator: SPHINCS- C7 (ERC-7913 + Keccak-256, ~96k–104k gas verify, ~257.6k handleOps)
-// - Optional validator: True-ZK STARK v2 (128-row CSPRNG-blinded Poseidon2, ~3.92M gas, ~24.8 KB)
-// - All PBKDF2 + WASM crypto runs inside an isolated Web Worker; secrets zeroized on lock.
+// - Default validator: SPHINCS- C7 (ERC-7913 + Keccak-256, ~106k gas verify, ~258.9k handleOps)
+// - Optional validator: True-ZK STARK v2 (128-row CSPRNG-blinded Poseidon2, ~3.93M gas, ~24.5 KB)
+// - All PBKDF2 + WASM crypto runs inside an isolated Web Worker; session buffers cleared on lock where supported.
 // - STRICT FAIL-CLOSED POLICY: verifies EntryPoint v0.7, CREATE2 deployer, ZkAceAccountFactoryV2
-//   (exact bytecode hash + immutables), and active validator bytecode by read-only RPC per chain.
-//   Until verified on-chain, deposit addresses, QR codes, Receive, Send, and UserOp actions stay disabled.
+//   (exact bytecode hash + immutables), and active validator bytecode by read-only RPC per chain,
+//   AND enforces an explicit pre-audit release gate on public mainnets independent of bytecode match.
 // ============================================================
 
+import {
+  estimatedGas, activeScheme, checkAccountCode, checkIdentity, confirmOperation, normalizeGuardianSignature, parsePaymasterResponse,
+  recoveryAddress, rotationCommitment, sponsorshipFields, PendingOperation, RevertedOperation, SessionChangedError,
+  type PaymasterSponsorship,
+} from './operations';
 import { generateMnemonic, validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english';
 import QRCode from 'qrcode';
@@ -22,9 +27,11 @@ import {
   formatUnits,
   getAddress,
   hashMessage,
+  recoverTypedDataAddress,
+  type TypedData,
   http,
   isAddress,
-  parseUnits,
+  parseAbi,
   toHex,
   type Address,
   type Hex,
@@ -50,6 +57,7 @@ import {
   computePqUserOpMessage,
   isValidSphincsCommitment,
   parseBatchCallsJson,
+  parseExactUnits,
   schemeLabel,
   validateEndpointUrl,
   validatorForScheme,
@@ -58,9 +66,11 @@ import {
   type HybridUserOpTypedData,
   type Scheme,
 } from './chains';
+import { verifyExample, receiptExample, diagnostics, checkReadEndpoints, offlinePreview } from './preview';
 import {
   createCheckingReadiness,
   getVaultAccessPolicy,
+  PUBLIC_LIVE_RELEASE_ENABLED,
   verifyChainReadiness,
   type ChainReadinessReport,
   type ContractCheckResult,
@@ -71,6 +81,7 @@ import {
 
 const ENDPOINTS_STORAGE_KEY = 'zkace:v2:endpoints';
 const CHAIN_STORAGE_KEY = 'zkace:v2:chain';
+const PENDING_OP_STORAGE_PREFIX = 'zkace:v2:pending:';
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -78,9 +89,12 @@ interface EndpointOverrides {
   rpc?: string;
   bundler?: string;
   paymaster?: string;
+  disablePaymaster?: boolean;
+  needsReview?: boolean;
 }
 
 interface AssetBalance {
+  unavailable?: boolean;
   id: string;
   symbol: string;
   name: string;
@@ -104,7 +118,7 @@ async function connectEip1193Guardian(): Promise<Address> {
   const provider = getEip1193Provider();
   if (!provider) {
     throw new Error(
-      'No EIP-1193 wallet detected (MetaMask / Rabby / Ledger). Install a browser wallet or paste your hardware address manually.',
+      'No injected EIP-1193 wallet detected. Connect a compatible browser wallet or enter the guardian address manually.',
     );
   }
   const accounts = (await provider.request({ method: 'eth_requestAccounts' })) as string[];
@@ -122,14 +136,14 @@ async function signHybridTypedDataWithEip1193(
   const provider = getEip1193Provider();
   if (!provider) {
     throw new Error(
-      `2-of-2 Hybrid vault requires hardware/classical EIP-712 cosignature from guardian ${expectedGuardian}, but no EIP-1193 wallet (MetaMask/Rabby/Ledger) is available in this browser.`,
+      `2-of-2 Hybrid vault requires an EIP-712 cosignature from guardian ${expectedGuardian}, but no EIP-1193 browser wallet is available in this browser.`,
     );
   }
   const accounts = (await provider.request({ method: 'eth_requestAccounts' })) as string[];
   const connected = accounts?.[0] && isAddress(accounts[0]) ? getAddress(accounts[0]) : null;
   if (!connected || connected.toLowerCase() !== expectedGuardian.toLowerCase()) {
     throw new Error(
-      `Connected wallet (${connected ?? 'none'}) does not match vault 2-of-2 guardian ${expectedGuardian}. Switch accounts in your hardware wallet and retry.`,
+      `Connected wallet (${connected ?? 'none'}) does not match vault 2-of-2 guardian ${expectedGuardian}. Switch accounts in your wallet and retry.`,
     );
   }
   const expectedHexChainId = `0x${expectedChainId.toString(16)}`;
@@ -142,18 +156,27 @@ async function signHybridTypedDataWithEip1193(
       });
     } catch {
       throw new Error(
-        `Connected guardian wallet is on chain ${Number(BigInt(observedHexChainId))}, expected chain ${expectedChainId}. Switch network in your wallet and retry.`,
+        `Connected wallet is on chain ${Number(BigInt(observedHexChainId))}, expected chain ${expectedChainId}. Switch network in your wallet and retry.`,
       );
+    }
+    // Switching networks can switch the wallet's selected account too.
+    const chain = await provider.request({ method: 'eth_chainId' });
+    const active = await provider.request({ method: 'eth_accounts' });
+    if (BigInt(String(chain)) !== BigInt(expectedChainId) || !Array.isArray(active) ||
+        String(active[0]).toLowerCase() !== expectedGuardian.toLowerCase()) {
+      throw new Error('The guardian account or network changed. Reconnect the expected account and try again.');
     }
   }
   const sig = (await provider.request({
     method: 'eth_signTypedData_v4',
     params: [connected, JSON.stringify(typedData)],
   })) as Hex;
-  if (!sig || !/^0x[0-9a-fA-F]{130}$/.test(sig)) {
-    throw new Error('Guardian wallet returned an invalid ECDSA signature (expected 65 bytes).');
+  const signature = normalizeGuardianSignature(sig);
+  const recovered = await recoverTypedDataAddress<TypedData, typeof typedData.primaryType>({ ...typedData, signature });
+  if (recovered.toLowerCase() !== expectedGuardian.toLowerCase()) {
+    throw new Error('The returned signature does not match this guardian and EIP-712 request.');
   }
-  return sig;
+  return signature;
 }
 
 interface VaultSession {
@@ -161,6 +184,9 @@ interface VaultSession {
   watchOnly: boolean;
   multisig?: { threshold: number; sortedSigners: Hex[] };
   initialValidator: Address;
+  initialIdCom: Hex;
+  existingOnly: boolean;
+  stateError?: string;
   activeValidator: Address;
   initialGuardian: Address;
   activeGuardian: Address;
@@ -180,14 +206,6 @@ interface VaultSession {
   pendingGuardian: Address;
   guardianUpdatePending: boolean;
   guardianUpdateUnlocksAt: bigint;
-}
-
-interface PaymasterSponsorship {
-  paymaster: Address;
-  paymasterData: Hex;
-  paymasterVerificationGasLimit: bigint;
-  paymasterPostOpGasLimit: bigint;
-  isFinal: boolean;
 }
 
 interface FeeEstimate {
@@ -210,7 +228,9 @@ const workerPending = new Map<number, { resolve: (v: any) => void; reject: (e: E
 function getWorker(): Worker {
   if (!worker) {
     worker = new Worker(new URL('./crypto-worker.ts', import.meta.url), { type: 'module' });
+    const client = worker;
     worker.onmessage = (ev: MessageEvent) => {
+      if (client !== worker) return;
       const { id, ok, result, error } = ev.data as {
         id: number;
         ok: boolean;
@@ -224,9 +244,13 @@ function getWorker(): Worker {
       else entry.reject(new Error(error || 'Worker crypto operation failed'));
     };
     worker.onerror = (ev) => {
+      if (client !== worker) return;
       const err = new Error(ev.message || 'Crypto worker crashed');
       for (const [, entry] of workerPending) entry.reject(err);
       workerPending.clear();
+      worker?.terminate();
+      worker = null;
+      if (session && !session.watchOnly) void lockVault('Crypto worker stopped. Import your vault again.');
     };
   }
   return worker;
@@ -235,8 +259,27 @@ function getWorker(): Worker {
 function callWorker<T = any>(type: string, payload?: unknown): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const id = ++workerReqId;
-    workerPending.set(id, { resolve, reject });
-    getWorker().postMessage({ id, type, payload });
+    const client = getWorker();
+    const timeout = window.setTimeout(() => {
+      if (!workerPending.has(id) || worker !== client) return;
+      const error = new Error('Crypto worker timed out. Retry the operation.');
+      for (const entry of workerPending.values()) entry.reject(error);
+      workerPending.clear();
+      client.terminate();
+      worker = null;
+      if (session && !session.watchOnly) void lockVault('Crypto worker timed out. Import the vault again.');
+    }, type === 'lock' ? 1500 : 120_000);
+    workerPending.set(id, {
+      resolve: value => { window.clearTimeout(timeout); resolve(value); },
+      reject: error => { window.clearTimeout(timeout); reject(error); },
+    });
+    try {
+      client.postMessage({ id, type, payload });
+    } catch (error) {
+      workerPending.delete(id);
+      window.clearTimeout(timeout);
+      reject(error);
+    }
   });
 }
 
@@ -254,10 +297,20 @@ let airgapPending: {
 } | null = null;
 let sessionGeneration = 0;
 let readinessGeneration = 0;
+let refreshGeneration = 0;
+let estimateGeneration = 0;
+let endpointFormChain: string | undefined;
+let signing = false;
+let receiptPoll: AbortController | undefined;
+const pendingOps = new Map<string, Hex>();
+// Keep this tab on the endpoints it verified until a local Settings change or reload.
+let endpoints = getAllEndpointOverrides();
+let localNodeConfirmed = false;
+let qrGeneration = 0;
 let pendingCreateMnemonic: string | null = null;
 
 // Fail closed from first frame until live read-only bytecode verification passes
-let activeReadiness: ChainReadinessReport = createCheckingReadiness(CHAINS[activeChainSlug].id);
+let activeReadiness: ChainReadinessReport = offlinePreview(CHAINS[activeChainSlug].id);
 
 const IDLE_LOCK_MS = 15 * 60 * 1000;
 const CLIPBOARD_CLEAR_MS = 45_000;
@@ -278,7 +331,7 @@ function resetIdleTimer() {
   if (session) {
     idleLockTimer = window.setTimeout(() => {
       if (session) {
-        void lockVault('Auto-locked after 15 minutes of inactivity. All secret keys zeroized in Web Worker memory.');
+        void lockVault('Auto-locked after 15 minutes. Clear any recovery words from your clipboard.');
       }
     }, IDLE_LOCK_MS);
   }
@@ -293,18 +346,51 @@ function currentScheme(): Scheme {
   return session?.scheme ?? selectedScheme;
 }
 
+function isLoopback(url: string) {
+  try {
+    const { hostname } = new URL(url);
+    return hostname === '127.0.0.1' || hostname === 'localhost';
+  } catch {
+    return false;
+  }
+}
+
+function localEndpointsOnly() {
+  return isLoopback(getRpcUrl()) && isLoopback(getBundlerUrl()) &&
+    (!getPaymasterUrl() || isLoopback(getPaymasterUrl()));
+}
+
 function currentPolicy(): VaultAccessPolicy {
-  return getVaultAccessPolicy(activeReadiness, currentScheme(), getActiveChain().name);
+  const policy = getVaultAccessPolicy(activeReadiness, currentScheme(), getActiveChain().name, {
+    isLocalRpc: localNodeConfirmed && localEndpointsOnly(),
+  });
+  if (activeReadiness.status === 'verified' && !PUBLIC_LIVE_RELEASE_ENABLED && !policy.depositsEnabled &&
+      isLoopback(getRpcUrl()) && activeReadiness.schemeVerified[currentScheme()]) {
+    policy.blockReason = 'Local simulation requires a recognized development node, a loopback bundler and a loopback paymaster if used. Check Settings. Do NOT send real funds.';
+  }
+  if (!session?.stateError || activeReadiness.status !== 'verified') return policy;
+  return {
+    ...policy, canSend: false, canReceive: false, canExecuteSecurityTx: false, depositsEnabled: false,
+    canDisplayDepositAddress: false, canRenderQr: false, modeLabel: 'Vault unavailable', blockReason: session.stateError,
+  };
+}
+
+function toggleDialog(id: string, open: boolean) {
+  const dialog = $<HTMLDialogElement>(id);
+  if (open && !dialog.open) dialog.showModal();
+  if (!open && dialog.open) dialog.close();
+  dialog.classList.toggle('active', open);
 }
 
 function showOverlay(status: string, detail: string) {
   $('proof-status').textContent = status;
   $('proof-detail').textContent = detail;
-  $('proof-overlay').classList.add('active');
+  toggleDialog('proof-overlay', true);
 }
 
 function hideOverlay() {
-  $('proof-overlay').classList.remove('active');
+  $('btn-check-later').hidden = true;
+  toggleDialog('proof-overlay', false);
 }
 
 function showToast(
@@ -335,13 +421,21 @@ function showToast(
 function showScreen(name: string) {
   document.querySelectorAll('.screen').forEach((el) => el.classList.remove('active'));
   const target = $(`screen-${name}`);
-  if (target) target.classList.add('active');
+  if (target) {
+    target.classList.add('active');
+    target.tabIndex = -1;
+    target.focus();
+  }
 
   document.querySelectorAll('.nav-tab').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-screen') === name);
+    const selected = btn.getAttribute('data-screen') === name;
+    btn.classList.toggle('active', selected);
+    if (selected) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
   });
 
   const loggedIn = Boolean(session);
+  if (name !== 'onboard') $<HTMLDetailsElement>('support').open = false;
   $('nav-tabs').style.display = loggedIn ? 'flex' : 'none';
   $('btn-logout').style.display = loggedIn ? 'flex' : 'none';
 
@@ -359,7 +453,7 @@ function showScreen(name: string) {
 function loadSavedChain(): ChainConfig['slug'] {
   try {
     const saved = localStorage.getItem(CHAIN_STORAGE_KEY);
-    if (saved && saved in CHAINS) return saved as ChainConfig['slug'];
+    if (saved && Object.prototype.hasOwnProperty.call(CHAINS, saved)) return saved as ChainConfig['slug'];
   } catch {
     // ignore
   }
@@ -369,9 +463,32 @@ function loadSavedChain(): ChainConfig['slug'] {
 function getAllEndpointOverrides(): Record<string, EndpointOverrides> {
   try {
     const raw = localStorage.getItem(ENDPOINTS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, EndpointOverrides>) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid settings');
+    const valid: Record<string, EndpointOverrides> = {};
+    for (const slug of Object.keys(CHAINS)) {
+      if (parsed?.[slug]?.disablePaymaster === true) valid[slug] = { disablePaymaster: true };
+      if (parsed[slug]?.needsReview === true) (valid[slug] ??= {}).needsReview = true;
+      for (const field of ['rpc', 'bundler', 'paymaster'] as const) {
+        const value = parsed?.[slug]?.[field];
+        if (value == null || value === '' || (value === false && field === 'paymaster')) continue;
+        if (typeof value !== 'string' || !value.trim()) {
+          (valid[slug] ??= {}).needsReview = true;
+          continue;
+        }
+        try {
+          const url = validateEndpointUrl(value);
+          (valid[slug] ??= {})[field] = url;
+        } catch {
+          // Preserve other fields, but never silently fall back from a saved provider.
+          (valid[slug] ??= {}).needsReview = true;
+        }
+      }
+    }
+    return valid;
   } catch {
-    return {};
+    return Object.fromEntries(Object.keys(CHAINS).map(slug => [slug, { needsReview: true }]));
   }
 }
 
@@ -379,58 +496,45 @@ function getActiveChain(): ChainConfig {
   return CHAINS[activeChainSlug];
 }
 
+const endpointWarning = 'Saved network settings unavailable or unsupported. Review and save or reset before using a provider.';
+function needsEndpointReview() {
+  return Boolean(endpoints[activeChainSlug]?.needsReview);
+}
+
 function isUsingCustomRpc(slug: ChainConfig['slug'] = activeChainSlug): boolean {
-  return Boolean(getAllEndpointOverrides()[slug]?.rpc?.trim());
+  return Boolean(endpoints[slug]?.rpc);
 }
 
 function getRpcUrl(slug: ChainConfig['slug'] = activeChainSlug): string {
-  const raw = getAllEndpointOverrides()[slug]?.rpc?.trim() || '';
-  if (raw) {
-    try {
-      return validateEndpointUrl(raw);
-    } catch {
-      // fall back safely if corrupted in localStorage
-    }
-  }
-  return CHAINS[slug].defaultRpc;
+  return endpoints[slug]?.rpc || CHAINS[slug].defaultRpc;
 }
 
 function getBundlerUrl(slug: ChainConfig['slug'] = activeChainSlug): string {
-  const raw = getAllEndpointOverrides()[slug]?.bundler?.trim() || '';
-  if (raw) {
-    try {
-      return validateEndpointUrl(raw);
-    } catch {
-      // fall back safely if corrupted in localStorage
-    }
-  }
-  return CHAINS[slug].defaultBundlerRpc;
+  return endpoints[slug]?.bundler || CHAINS[slug].defaultBundlerRpc;
 }
 
 function getPaymasterUrl(slug: ChainConfig['slug'] = activeChainSlug): string {
-  const raw = getAllEndpointOverrides()[slug]?.paymaster?.trim() || '';
-  if (raw) {
-    try {
-      return validateEndpointUrl(raw);
-    } catch {
-      // ignore corrupted entry
-    }
-  }
-  return '';
+  if (endpoints[slug]?.disablePaymaster) return '';
+  return endpoints[slug]?.paymaster || CHAINS[slug].defaultPaymasterRpc || '';
 }
 
-function getPublicClient(): PublicClient {
-  const cfg = getActiveChain();
+let selectedRead: { url: string; index: number } | undefined;
+function getPublicClient(url = selectedRead?.url ?? getRpcUrl()): PublicClient {
   return createPublicClient({
-    chain: cfg.viemChain,
-    transport: http(getRpcUrl(), { timeout: 12_000 }),
+    chain: getActiveChain().viemChain,
+    transport: http(url, { timeout: 6000, retryCount: 0 }),
   });
 }
 
 // ── Read-Only Bytecode Verification (Fail-Closed) ──────────
 
 function describeContractCheck(check: ContractCheckResult, extraOk?: string): string {
+  if (activeReadiness.chainIdObserved === null && activeReadiness.status === 'preview-only' && !activeReadiness.rpcError) {
+    return check.address + ' · Not checked';
+  }
   if (activeReadiness.status === 'checking') return `${check.address} · Checking RPC...`;
+  if (activeReadiness.rpcError) return check.address + ' · RPC unavailable';
+  if (!activeReadiness.chainIdMatched) return check.address + ' · Wrong network';
   if (!check.hasCode) return `${check.address} · MISSING (not deployed)`;
   if (!check.bytecodeMatched) return `${check.address} · BYTECODE MISMATCH`;
   return `${check.address} · VERIFIED${extraOk ? ` (${extraOk})` : ''}`;
@@ -440,6 +544,16 @@ function applyReadinessToUi() {
   const cfg = getActiveChain();
   const policy = currentPolicy();
   const customRpc = isUsingCustomRpc();
+  renderEndpointForm();
+  const source = needsEndpointReview() ? 'no provider' : customRpc ? 'custom RPC' : selectedRead?.index ? 'fallback RPC ' + selectedRead.index : 'primary RPC';
+  const outcome = needsEndpointReview() ? endpointWarning : activeReadiness.status === 'checking' ? 'Checking…'
+    : activeReadiness.rpcError ? 'RPC unavailable. Check settings and retry.'
+    : activeReadiness.status === 'verified' ? 'Components matched for at least one scheme. Check the preview lock above.'
+    : activeReadiness.reasons[0];
+  $('network-status').textContent = cfg.name + ' · ' + source + ' · ' + outcome +
+    (needsEndpointReview() ? '' : getPaymasterUrl() ? ' Sponsorship provider configured.' : ' Sponsorship off.');
+  $<HTMLButtonElement>('check-network').disabled = activeReadiness.status === 'checking';
+  $<HTMLTextAreaElement>('support-json').value = '';
 
   // Header dot & dropdown option text
   const dot = $('chain-dot');
@@ -475,25 +589,25 @@ function applyReadinessToUi() {
     strong.textContent = 'Checking RPC · Pre-Audit v2: ';
     span.append(
       strong,
-      `Verifying ${cfg.name} contract bytecode via read-only RPC. Deposits, QR codes, and transfers remain disabled until verified.`,
+      `Verifying ${cfg.name} contract bytecode via read-only RPC. Deposits, QR codes and transfers remain disabled during verification and on pre-audit public networks.`,
     );
   } else if (!policy.depositsEnabled) {
-    strong.textContent = `Preview Only (${cfg.name}) · Deposits Disabled: `;
+    strong.textContent = needsEndpointReview() ? 'Pre-audit safety lock · Deposits disabled. ' : `Preview Only (${cfg.name}) · Deposits Disabled: `;
     span.append(
       strong,
-      'ZK-ACE v2 contracts are not verified on this network. Do NOT send real funds; deposit addresses, QR codes, Receive, and Send are locked.',
+      policy.blockReason,
     );
   } else if (customRpc) {
-    strong.textContent = 'Custom RPC Verified (Not Public Mainnet) · Pre-Audit v2: ';
+    strong.textContent = 'Custom RPC · Pre-Audit v2: ';
     span.append(
       strong,
-      `Exact v2 bytecode matched on custom RPC (${getRpcUrl()}). Do not confuse local/custom RPC testing with public mainnet readiness.`,
+      `Matched v2 bytecode. Check your local simulation endpoints. Do NOT send real funds.`,
     );
   } else {
     strong.textContent = 'Pre-Audit v2 (Bytecode Verified): ';
     span.append(
       strong,
-      `Exact v2 contract bytecode verified on ${cfg.name}. Software remains pre-audit — never deposit more than you can afford to test.`,
+      `Exact v2 contract bytecode verified on ${cfg.name}. Pre-audit software. Do not send real funds.`,
     );
   }
   bar.appendChild(span);
@@ -513,24 +627,48 @@ async function runChainReadinessCheck(expectedGen?: number) {
   const cfg = getActiveChain();
 
   // Fail closed immediately before issuing RPC calls
+  localNodeConfirmed = false;
+  selectedRead = undefined;
+  if (needsEndpointReview()) {
+    activeReadiness = { ...offlinePreview(cfg.id), reasons: [endpointWarning] };
+    applyReadinessToUi();
+    return;
+  }
   activeReadiness = createCheckingReadiness(cfg.id);
   applyReadinessToUi();
 
-  const client = getPublicClient();
-  const report = await verifyChainReadiness(
-    {
+  const current = () => myReadinessGen === readinessGeneration &&
+    (expectedGen === undefined || expectedGen === sessionGeneration);
+  const urls = isUsingCustomRpc() ? [getRpcUrl()] : [cfg.defaultRpc, ...cfg.fallbackRpcs];
+  const checked = await checkReadEndpoints(urls, url => {
+    const client = getPublicClient(url);
+    return verifyChainReadiness({
       getChainId: () => client.getChainId(),
-      getCode: (args) => client.getCode(args),
-      readContract: (args) => client.readContract(args) as Promise<Address>,
-    },
-    cfg.id,
-  );
+      getCode: args => client.getCode(args),
+      readContract: args => client.readContract(args) as Promise<Address>,
+    }, cfg.id);
+  }, current);
+  if (!checked || !current()) return;
+  const { report, url, index } = checked;
+  const client = getPublicClient(url);
 
+  let developmentNode = false;
+  if (report.status === 'verified' && localEndpointsOnly()) {
+    try {
+      const version = await client.request({ method: 'web3_clientVersion' });
+      developmentNode = /^(anvil|hardhat|ganache)(?:[\/ -]|$)/i.test(version);
+    } catch {
+      // A loopback URL alone may point to a public chain proxy.
+    }
+  }
   if (myReadinessGen !== readinessGeneration) return;
   if (expectedGen !== undefined && expectedGen !== sessionGeneration) return;
 
+  selectedRead = { url, index };
+  localNodeConfirmed = developmentNode;
   activeReadiness = report;
-  applyReadinessToUi();
+  // An account-specific check must finish before revealing addresses.
+  if (expectedGen === undefined) applyReadinessToUi();
 }
 
 function renderChainDeployBanner() {
@@ -548,7 +686,7 @@ function renderChainDeployBanner() {
     const div = document.createElement('div');
     div.className = 'alert alert-warn';
     div.textContent =
-      `Connected to custom RPC (${getRpcUrl()}). Exact v2 bytecode matched on this custom endpoint, ` +
+      `Connected to custom RPC. Exact v2 bytecode matched on this custom endpoint, ` +
       `but public mainnet deployments remain separate.`;
     box.appendChild(div);
   }
@@ -560,6 +698,7 @@ function renderContractAddresses() {
   $('addr-sphincs').textContent = describeContractCheck(activeReadiness.sphincsC7Validator, 'codehash');
   $('addr-stark').textContent = describeContractCheck(activeReadiness.starkVerifierV2, 'codehash');
   $('addr-multisig').textContent = describeContractCheck(activeReadiness.pqMultisigValidator, 'codehash');
+  $('addr-sc').textContent = describeContractCheck(activeReadiness.senderCreator, 'codehash');
   $('addr-ep').textContent = describeContractCheck(activeReadiness.entryPoint, 'codehash');
   $('addr-c2').textContent = describeContractCheck(activeReadiness.create2Deployer, 'codehash');
 }
@@ -567,13 +706,17 @@ function renderContractAddresses() {
 // ── Prices & Balances ──────────────────────────────────────
 
 async function fetchUsdPrices(): Promise<void> {
+  usdPrices = {};
+  if (needsEndpointReview() || isUsingCustomRpc()) return;
+  const gen = sessionGeneration;
   const ids = new Set<string>(['ethereum']);
   for (const t of getActiveChain().tokens) ids.add(t.coingeckoId);
   try {
     const url = `https://api.coingecko.com/api/v3/simple/price?ids=${Array.from(ids).join(',')}&vs_currencies=usd`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
     if (!res.ok) return;
     const data = (await res.json()) as Record<string, { usd?: number }>;
+    if (gen !== sessionGeneration) return;
     for (const [id, v] of Object.entries(data)) {
       if (typeof v?.usd === 'number') usdPrices[id] = v.usd;
     }
@@ -585,28 +728,18 @@ async function fetchUsdPrices(): Promise<void> {
 async function refreshVaultState() {
   if (!session) return;
   const gen = sessionGeneration;
-  const current = session;
+  const revision = ++refreshGeneration;
+  const stale = () => gen !== sessionGeneration || revision !== refreshGeneration || !session;
+  const current = { ...session };
+  session.stateError = 'Checking vault identity…';
   const cfg = getActiveChain();
 
   await runChainReadinessCheck(gen);
-  if (gen !== sessionGeneration || !session) return;
+  if (stale()) return;
 
-  const policy = currentPolicy();
-  if (!policy.depositsEnabled) {
+  if (activeReadiness.status !== 'verified') {
     // Do not display live balances/deployment state as depositable when unverified
-    current.deployed = false;
-    current.activeGuardian = current.initialGuardian;
-    current.zkNonce = 0n;
-    current.authEpoch = 0n;
-    current.paused = false;
-    current.pendingIdCom = ZERO_BYTES32;
-    current.rotationUnlocksAt = 0n;
-    current.pendingValidator = ZERO_ADDRESS;
-    current.pendingValidatorIdCom = ZERO_BYTES32;
-    current.validatorUpgradeUnlocksAt = 0n;
-    current.pendingGuardian = ZERO_ADDRESS;
-    current.guardianUpdatePending = false;
-    current.guardianUpdateUnlocksAt = 0n;
+    if (session) session.stateError = 'Network verification unavailable.';
     assetBalances = [
       {
         id: 'ETH',
@@ -639,9 +772,9 @@ async function refreshVaultState() {
       client.getCode({ address: current.vaultAddress }),
       client.getBalance({ address: current.vaultAddress }),
     ]);
-    if (gen !== sessionGeneration || !session) return;
+    if (stale()) return;
 
-    const isDeployed = Boolean(code && code !== '0x');
+    const isDeployed = checkAccountCode(code, current.existingOnly);
     current.deployed = isDeployed;
 
     if (isDeployed) {
@@ -676,7 +809,7 @@ async function refreshVaultState() {
         client.readContract({ address: current.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'guardianUpdatePending' }),
         client.readContract({ address: current.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'guardianUpdateUnlocksAt' }),
       ]);
-      if (gen !== sessionGeneration || !session) return;
+      if (stale()) return;
 
       current.activeValidator = getAddress(onChainValidator);
       current.idCom = onChainIdCom;
@@ -693,14 +826,10 @@ async function refreshVaultState() {
       current.guardianUpdatePending = guardianUpdatePending;
       current.guardianUpdateUnlocksAt = guardianUpdateUnlocksAt;
 
-      if (current.activeValidator.toLowerCase() === V2_CONTRACTS.sphincsC7Validator.toLowerCase()) {
-        current.scheme = 'sphincs-c7';
-      } else if (current.activeValidator.toLowerCase() === V2_CONTRACTS.starkVerifierV2.toLowerCase()) {
-        current.scheme = 'stark-v2';
-      } else if (current.activeValidator.toLowerCase() === V2_CONTRACTS.pqMultisigValidator.toLowerCase()) {
-        current.scheme = 'pq-multisig';
-      }
+      current.scheme = activeScheme(current.activeValidator);
     } else {
+      current.idCom = current.initialIdCom;
+      current.scheme = activeScheme(current.initialValidator);
       current.activeValidator = current.initialValidator;
       current.activeGuardian = current.initialGuardian;
       current.zkNonce = 0n;
@@ -716,6 +845,14 @@ async function refreshVaultState() {
       current.guardianUpdateUnlocksAt = 0n;
     }
 
+    if (!activeReadiness.schemeVerified[current.scheme]) {
+      throw new Error('Active validator has not been verified on this network.');
+    }
+    if (current.scheme === 'stark-v2' && !current.watchOnly && !current.starkCom) {
+      current.starkCom = (await callWorker<{ starkCom: Hex }>('computeStarkCommitment')).starkCom;
+    }
+    checkIdentity(current);
+    if (stale()) return;
     const tokenResults = await Promise.all(
       cfg.tokens.map(async (tok) => {
         try {
@@ -727,11 +864,11 @@ async function refreshVaultState() {
           });
           return { tok, bal };
         } catch {
-          return { tok, bal: 0n };
+          return { tok, bal: null };
         }
       }),
     );
-    if (gen !== sessionGeneration || !session) return;
+    if (stale()) return;
 
     assetBalances = [
       {
@@ -750,15 +887,25 @@ async function refreshVaultState() {
         name: tok.name,
         icon: tok.icon,
         decimals: tok.decimals,
-        balance: bal,
+        balance: bal ?? 0n,
+        unavailable: bal == null,
         usdPrice: usdPrices[tok.coingeckoId] || 0,
         tokenAddress: tok.address,
       })),
     ];
 
+    current.stateError = undefined;
+    Object.assign(session!, current);
     applyReadinessToUi();
+    if ($('screen-send').classList.contains('active')) {
+      populateSendAssets();
+      if (!signing) scheduleFeeEstimate();
+    }
   } catch (err) {
-    console.warn('refreshVaultState error:', err);
+    if (stale()) return;
+    session!.stateError = 'Could not confirm vault state. ' + (err instanceof Error ? err.message : String(err));
+    assetBalances = [];
+    applyReadinessToUi();
   }
 }
 
@@ -793,7 +940,7 @@ function renderDashboard() {
     explorerLink.style.display = 'inline-flex';
     explorerLink.href = `${cfg.explorerUrl}/address/${session.vaultAddress}`;
     multiNote.textContent = isUsingCustomRpc()
-      ? `Verified on custom RPC (${getRpcUrl()}) — not public mainnet.`
+      ? `Custom RPC · Use only local test fixtures.`
       : `Bytecode verified on ${cfg.name}. Same deterministic CREATE2 address across verified v2 chains.`;
   } else {
     addrEl.textContent = `${policy.modeLabel} (${cfg.name})`;
@@ -801,7 +948,7 @@ function renderDashboard() {
     copyBtn.disabled = true;
     explorerLink.style.display = 'none';
     explorerLink.href = '#';
-    multiNote.textContent = `Deposit address hidden — v2 factory/validator bytecode is not verified on ${cfg.name}. Do NOT send real funds.`;
+    multiNote.textContent = 'Deposit address hidden · ' + policy.modeLabel + '. Do NOT send real funds.';
   }
 
   // Send & Receive buttons strictly disabled when unverified
@@ -837,17 +984,19 @@ function renderDashboard() {
     : session.paused
       ? 'PAUSED · Vault Frozen'
       : session.scheme === 'pq-multisig'
-        ? `${msTag}${isHybrid ? ' + HW ECDSA' : ''}${airgapTag}`
+        ? `${msTag}${isHybrid ? ' + ECDSA' : ''}${airgapTag}`
         : session.scheme === 'sphincs-c7'
-          ? (isHybrid ? '2-of-2 Hybrid · SPHINCS⁻ C7 + Hardware ECDSA' : 'SPHINCS⁻ C7 (ERC-7913) · Pure PQ') + airgapTag
-          : (isHybrid ? '2-of-2 Hybrid · STARK v2 + Hardware ECDSA' : 'True-ZK STARK v2 · Pure PQ') + airgapTag;
+          ? (isHybrid ? '2-of-2 Hybrid · SPHINCS⁻ C7 + ECDSA' : 'SPHINCS⁻ C7 (ERC-7913) · Pure PQ') + airgapTag
+          : (isHybrid ? '2-of-2 Hybrid · STARK v2 + ECDSA' : 'True-ZK STARK v2 · Pure PQ') + airgapTag;
 
   const list = $('asset-list');
   list.textContent = '';
   for (const asset of assetBalances) {
-    const row = document.createElement('div');
+    const row = document.createElement('button');
+    row.type = 'button';
     row.className = 'asset-row';
-    if (!policy.canSend) {
+    row.disabled = !policy.canSend || Boolean(asset.unavailable);
+    if (row.disabled) {
       row.style.cursor = 'default';
       row.style.opacity = '0.6';
     } else {
@@ -885,10 +1034,14 @@ function renderDashboard() {
     const usdEl = document.createElement('div');
     usdEl.className = 'asset-usd';
     const usd = Number(formatUnits(asset.balance, asset.decimals)) * asset.usdPrice;
-    usdEl.textContent = policy.depositsEnabled && usd > 0 ? formatUsd(usd) : 'Locked';
+    usdEl.textContent = !policy.depositsEnabled ? 'Locked' : asset.usdPrice ? formatUsd(usd) : 'USD unavailable';
     bal.append(amtEl, usdEl);
 
     row.append(icon, info, bal);
+    if (asset.unavailable) {
+      amtEl.textContent = 'Unavailable';
+      usdEl.textContent = 'RPC error';
+    }
     list.appendChild(row);
   }
 }
@@ -897,6 +1050,7 @@ async function renderReceiveScreen() {
   if (!session) return;
   const cfg = getActiveChain();
   const policy = currentPolicy();
+  const qr = ++qrGeneration;
   const qrContainer = $('qr-display');
   const addrEl = $('receive-addr');
   const copyBtn = $<HTMLButtonElement>('btn-copy-receive');
@@ -915,7 +1069,7 @@ async function renderReceiveScreen() {
     desc.textContent = `${cfg.name} is Preview Only. Do NOT send real funds.`;
     qrContainer.append(icon, title, desc);
 
-    addrEl.textContent = `Address hidden — v2 contracts not verified on ${cfg.name}`;
+    addrEl.textContent = 'Address hidden · ' + policy.modeLabel;
     copyBtn.style.display = 'none';
     copyBtn.disabled = true;
     noteEl.textContent = policy.blockReason;
@@ -927,8 +1081,8 @@ async function renderReceiveScreen() {
   copyBtn.style.display = 'inline-flex';
   copyBtn.disabled = false;
   noteEl.textContent = isUsingCustomRpc()
-    ? `Verified on custom RPC (${getRpcUrl()}). Do NOT send real mainnet funds unless verified on public mainnet.`
-    : `Bytecode verified on ${cfg.name}. Vault deploys on your first outgoing transaction. Pre-audit software — test with small amounts only.`;
+    ? `Custom RPC simulation. Use test fixtures only.`
+    : `Bytecode verified on ${cfg.name}. Vault deploys on your first outgoing transaction. Pre-audit software. Do not send real funds.`;
 
   try {
     qrContainer.textContent = '';
@@ -938,9 +1092,9 @@ async function renderReceiveScreen() {
       margin: 2,
       color: { dark: '#08080E', light: '#FFFFFF' },
     });
-    qrContainer.appendChild(canvas);
+    if (qr === qrGeneration && session && currentPolicy().canRenderQr) qrContainer.appendChild(canvas);
   } catch {
-    qrContainer.textContent = 'QR unavailable';
+    if (qr === qrGeneration) qrContainer.textContent = 'QR unavailable';
   }
 }
 
@@ -958,8 +1112,9 @@ function renderSendReadiness() {
   $<HTMLTextAreaElement>('batch-json-input').disabled = disabled;
   $<HTMLButtonElement>('btn-authorize').disabled = disabled;
 
-  const errBox = $('send-inline-error');
+  const errBox = $('send-policy-error');
   if (disabled) {
+    errBox.dataset.readiness = 'true';
     errBox.textContent = '';
     const d = document.createElement('div');
     d.className = 'alert alert-error';
@@ -967,6 +1122,11 @@ function renderSendReadiness() {
     errBox.appendChild(d);
     $('fee-estimate').textContent = 'Disabled (Preview Only)';
     $('fee-source').textContent = 'Unverified network';
+  } else if (errBox.dataset.readiness === 'true') {
+    delete errBox.dataset.readiness;
+    errBox.textContent = '';
+    $('fee-estimate').textContent = 'Enter transfer details';
+    $('fee-source').textContent = '—';
   }
 }
 
@@ -985,22 +1145,27 @@ function renderSettings() {
   const nowSec = BigInt(Math.floor(Date.now() / 1000));
 
   $('settings-deployed').textContent = !policy.depositsEnabled
-    ? `${policy.modeLabel} on ${getActiveChain().name} (v2 factory/validator not verified)`
+    ? policy.modeLabel + ' on ' + getActiveChain().name + '. ' + policy.blockReason
     : session.deployed
       ? `Deployed on ${getActiveChain().name}`
       : `Counterfactual on ${getActiveChain().name} (deploys on first UserOp)`;
   $('settings-validator').textContent = `${schemeLabel(session.scheme)} · ${session.activeValidator}`;
   const isHybrid = session.activeGuardian !== ZERO_ADDRESS;
   $('settings-guardian').textContent = isHybrid
-    ? `2-of-2 Hybrid (Hardware ECDSA + PQ) · Guardian ${session.activeGuardian}`
+    ? `2-of-2 Hybrid (ECDSA + PQ) · Guardian ${session.activeGuardian}`
     : 'Pure Post-Quantum (Zero ECDSA · guardian = 0x000...000)';
   $('settings-idcom').textContent = `${session.idCom} (public commitment — NOT a deposit address)`;
+  if (session.stateError) {
+    $('settings-validator').textContent = 'Unverified';
+    $('settings-guardian').textContent = 'Unverified';
+    $('settings-idcom').textContent = 'Current identity unverified';
+  }
   $('settings-nonce').textContent = session.zkNonce.toString();
   $('settings-auth-epoch').textContent = session.authEpoch.toString();
 
-  const hasPendingRot = session.pendingIdCom !== ZERO_BYTES32;
-  const hasPendingUpg = session.pendingValidator !== ZERO_ADDRESS;
-  const hasPendingGuard = session.guardianUpdatePending;
+  const hasPendingRot = !session.stateError && session.pendingIdCom !== ZERO_BYTES32;
+  const hasPendingUpg = !session.stateError && session.pendingValidator !== ZERO_ADDRESS;
+  const hasPendingGuard = !session.stateError && session.guardianUpdatePending;
   const rotStatus = hasPendingRot ? `Rotation: ${formatCountdown(session.rotationUnlocksAt)}` : 'No rotation';
   const upgStatus = hasPendingUpg ? `Upgrade: ${formatCountdown(session.validatorUpgradeUnlocksAt)}` : 'No upgrade';
   const guardStatus = hasPendingGuard
@@ -1008,6 +1173,14 @@ function renderSettings() {
     : 'No guardian change';
   $('settings-timelocks').textContent = `${session.paused ? 'PAUSED' : 'Active'} · ${rotStatus} · ${upgStatus} · ${guardStatus}`;
 
+  if (session.stateError || activeReadiness.status !== 'verified') {
+    $('settings-timelocks').textContent = 'Current status unavailable.';
+    $('settings-nonce').textContent = 'Unverified';
+    $('settings-auth-epoch').textContent = 'Unverified';
+  }
+  $('settings-backup').textContent = policy.canDisplayDepositAddress
+    ? getActiveChain().name + ' · ' + session.vaultAddress + ' · Keep this with your credentials.'
+    : 'Available once the vault is verified.';
   // Disable security tx items when unverified
   const txLock = !policy.canExecuteSecurityTx;
   for (const id of [
@@ -1022,6 +1195,7 @@ function renderSettings() {
     'btn-cancel-guardian',
   ]) {
     $(id).classList.toggle('disabled', txLock);
+    $<HTMLButtonElement>(id).disabled = txLock;
   }
 
   $('eip1271-label').textContent = txLock
@@ -1029,14 +1203,14 @@ function renderSettings() {
     : 'Sign Message / Digest (EIP-1271)';
   $('eip1271-desc').textContent = txLock
     ? 'Requires verified on-chain v2 contracts.'
-    : `Produce a PQ EIP-1271 signature bound to authEpoch ${session.authEpoch}${isHybrid ? ' + 2-of-2 Hardware EIP-712' : ''}.`;
+    : `Produce a PQ EIP-1271 signature bound to authEpoch ${session.authEpoch}${isHybrid ? ' + 2-of-2 EIP-712' : ''}.`;
 
   $('invalidate-label').textContent = txLock
     ? 'Revoke All EIP-1271 Signatures (Locked — Preview Only)'
     : `Revoke All EIP-1271 Signatures (Epoch ${session.authEpoch} → ${session.authEpoch + 1n})`;
   $('invalidate-desc').textContent = txLock
     ? 'Requires verified on-chain v2 contracts.'
-    : 'Bump on-chain authEpoch to mass-revoke all outstanding Permit2 / order signatures (works even while paused).';
+    : 'Invalidate prior EIP-1271 signatures, including while paused. Existing token allowances are unchanged.';
 
   $('pause-label').textContent = txLock
     ? 'Emergency Pause (Locked — Preview Only)'
@@ -1055,13 +1229,13 @@ function renderSettings() {
     $('rotate-desc').textContent = 'Requires verified on-chain v2 contracts.';
   } else if (hasPendingRot && session.rotationUnlocksAt <= nowSec) {
     $('rotate-label').textContent = 'Confirm Identity Rotation (Ready)';
-    $('rotate-desc').textContent = `48h timelock elapsed. Finalize rotation to ${session.pendingIdCom.slice(0, 14)}...`;
+    $('rotate-desc').textContent = 'Check the new commitment before confirming. ' + session.pendingIdCom;
   } else if (hasPendingRot) {
     $('rotate-label').textContent = `Identity Rotation Pending (${formatCountdown(session.rotationUnlocksAt)})`;
-    $('rotate-desc').textContent = 'Wait for the 48h timelock to elapse, or cancel below.';
+    $('rotate-desc').textContent = 'Proposed commitment ' + session.pendingIdCom + '. You can cancel below.';
   } else {
     $('rotate-label').textContent = 'Rotate Identity (48h Timelock)';
-    $('rotate-desc').textContent = 'Replace your 24-word recovery key without moving funds.';
+    $('rotate-desc').textContent = 'Replace your current signer credentials without moving funds.';
   }
 
   $('btn-cancel-upgrade').style.display = !txLock && hasPendingUpg ? 'flex' : 'none';
@@ -1070,10 +1244,10 @@ function renderSettings() {
     $('upgrade-desc').textContent = 'Requires verified on-chain v2 contracts.';
   } else if (hasPendingUpg && session.validatorUpgradeUnlocksAt <= nowSec) {
     $('upgrade-label').textContent = 'Confirm Validator Upgrade (Ready)';
-    $('upgrade-desc').textContent = `Finalize upgrade to validator ${session.pendingValidator.slice(0, 14)}...`;
+    $('upgrade-desc').textContent = 'Check validator ' + session.pendingValidator + ' and commitment ' + session.pendingValidatorIdCom + ' before confirming.';
   } else if (hasPendingUpg) {
     $('upgrade-label').textContent = `Validator Upgrade Pending (${formatCountdown(session.validatorUpgradeUnlocksAt)})`;
-    $('upgrade-desc').textContent = 'Wait for 48h timelock to elapse, or cancel below.';
+    $('upgrade-desc').textContent = 'Proposed validator ' + session.pendingValidator + ' and commitment ' + session.pendingValidatorIdCom + '. You can cancel below.';
   } else {
     $('upgrade-label').textContent = 'Upgrade Validator (48h Timelock)';
     $('upgrade-desc').textContent = 'Switch between SPHINCS⁻ C7, True-ZK STARK v2, or a custom IPqValidator.';
@@ -1081,33 +1255,40 @@ function renderSettings() {
 
   $('btn-cancel-guardian').style.display = !txLock && hasPendingGuard ? 'flex' : 'none';
   if (txLock) {
-    $('guardian-label').textContent = '2-of-2 Hardware Guardian (Locked — Preview Only)';
+    $('guardian-label').textContent = '2-of-2 Guardian (Locked — Preview Only)';
     $('guardian-desc').textContent = 'Requires verified on-chain v2 contracts.';
   } else if (hasPendingGuard && session.guardianUpdateUnlocksAt <= nowSec) {
     const destLabel =
       session.pendingGuardian === ZERO_ADDRESS
         ? 'Pure Post-Quantum (Quantum Sunset)'
-        : `${session.pendingGuardian.slice(0, 14)}...`;
+        : session.pendingGuardian;
     $('guardian-label').textContent = 'Confirm Guardian Update (Ready)';
     $('guardian-desc').textContent = `48h timelock elapsed. Finalize switch to ${destLabel}.`;
   } else if (hasPendingGuard) {
     $('guardian-label').textContent = `Guardian Update Pending (${formatCountdown(session.guardianUpdateUnlocksAt)})`;
-    $('guardian-desc').textContent = 'Wait for 48h timelock to elapse, or cancel below.';
+    $('guardian-desc').textContent = 'Proposed guardian ' + session.pendingGuardian + '. You can cancel below.';
   } else {
     $('guardian-label').textContent = isHybrid
-      ? 'Manage / Sunset 2-of-2 Hardware Guardian (48h Timelock)'
-      : 'Enable 2-of-2 Hardware Guardian (48h Timelock)';
+      ? 'Manage / Sunset 2-of-2 Guardian (48h Timelock)'
+      : 'Enable 2-of-2 Guardian (48h Timelock)';
     $('guardian-desc').textContent = isHybrid
-      ? 'Rotate hardware ECDSA cosigner or schedule a 48h Quantum Sunset back to Pure PQ.'
-      : 'Optionally add a Ledger / MetaMask ECDSA cosigner for 2-of-2 Hybrid defense-in-depth.';
+      ? 'Rotate ECDSA cosigner or schedule a 48h Quantum Sunset back to Pure PQ.'
+      : 'Optionally add an ECDSA guardian through a compatible browser wallet.';
   }
 
-  const ov = getAllEndpointOverrides()[activeChainSlug] || {};
+  renderContractAddresses();
+  renderEndpointForm();
+}
+
+function renderEndpointForm() {
+  if (endpointFormChain === activeChainSlug) return;
+  endpointFormChain = activeChainSlug;
+  const ov = endpoints[activeChainSlug] || {};
   $<HTMLInputElement>('custom-rpc-input').value = ov.rpc || '';
   $<HTMLInputElement>('custom-bundler-input').value = ov.bundler || '';
   $<HTMLInputElement>('custom-paymaster-input').value = ov.paymaster || '';
-
-  renderContractAddresses();
+  $<HTMLInputElement>('disable-paymaster').checked = Boolean(ov.disablePaymaster);
+  $<HTMLInputElement>('custom-paymaster-input').disabled = Boolean(ov.disablePaymaster);
 }
 
 // ── ERC-4337 v0.7 UserOp Construction & Bundler RPC ────────
@@ -1151,12 +1332,13 @@ function requestAirGapSignature(
     $<HTMLTextAreaElement>('airgap-req-out').value = JSON.stringify(requestObj, null, 2);
     $<HTMLTextAreaElement>('airgap-sig-input').value = '';
     $('airgap-modal-error').textContent = '';
-    $('modal-airgap').classList.add('active');
+    toggleDialog('modal-airgap', true);
   });
 }
 
 function buildFactoryFields(s: VaultSession): { factory?: Address; factoryData?: Hex; initCode: Hex } {
   if (s.deployed) return { initCode: '0x' };
+  if (s.existingOnly) throw new Error('This import requires a deployed vault.');
   const isHybrid = s.initialGuardian !== ZERO_ADDRESS;
   const isDefault =
     s.initialValidator.toLowerCase() === V2_CONTRACTS.sphincsC7Validator.toLowerCase();
@@ -1164,18 +1346,18 @@ function buildFactoryFields(s: VaultSession): { factory?: Address; factoryData?:
     ? encodeFunctionData({
         abi: FACTORY_V2_ABI,
         functionName: 'createHybridAccount',
-        args: [s.initialValidator, s.idCom, s.initialGuardian, 0n],
+        args: [s.initialValidator, s.initialIdCom, s.initialGuardian, 0n],
       })
     : isDefault
       ? encodeFunctionData({
           abi: FACTORY_V2_ABI,
           functionName: 'createDefaultAccount',
-          args: [s.idCom, 0n],
+          args: [s.initialIdCom, 0n],
         })
       : encodeFunctionData({
           abi: FACTORY_V2_ABI,
           functionName: 'createAccount',
-          args: [s.initialValidator, s.idCom, 0n],
+          args: [s.initialValidator, s.initialIdCom, 0n],
         });
   return {
     factory: V2_CONTRACTS.factoryV2,
@@ -1184,22 +1366,42 @@ function buildFactoryFields(s: VaultSession): { factory?: Address; factoryData?:
   };
 }
 
-async function bundlerRpc<T = any>(method: string, params: unknown[]): Promise<T> {
+class BundlerRejection extends Error {}
+// A status can help diagnose a failed request without proving the operation was dropped.
+class BundlerNotice extends Error {}
+
+async function bundlerRpc<T = any>(method: string, params: unknown[], signal?: AbortSignal): Promise<T> {
+  if (needsEndpointReview()) throw new Error(endpointWarning);
+  const timeout = AbortSignal.timeout(15_000);
   const res = await fetch(getBundlerUrl(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params }),
-    signal: AbortSignal.timeout(15_000),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   });
   if (!res.ok) {
+    if (method === 'eth_sendUserOperation') {
+      const hint = res.status === 429 ? 'Rate limit reached.' :
+        [401, 403].includes(res.status) ? 'Check provider access.' : 'Check the provider status.';
+      throw new BundlerNotice(`Bundler HTTP ${res.status}. ${hint}`);
+    }
     const body = await res.text().catch(() => '');
     throw new Error(`Bundler HTTP ${res.status} (${method}): ${body.slice(0, 140)}`);
   }
   const json = (await res.json()) as { result?: T; error?: { message?: string; code?: number; data?: unknown } };
   if (json.error) {
+    // An internal error or "already known" response does not rule out prior inclusion.
+    if (method === 'eth_sendUserOperation' && ![-32600, -32601, -32602].includes(json.error.code ?? 0)) {
+      const code = json.error.code;
+      if (typeof code === 'number' && Number.isInteger(code) && code >= -32599 && code <= -32500) {
+        throw new BundlerNotice(`Bundler RPC ${code}. Check validation and sponsorship with the provider.`);
+      }
+      throw new Error('Ambiguous submission result.');
+    }
     const detail = json.error.data ? ` (${JSON.stringify(json.error.data).slice(0, 140)})` : '';
-    throw new Error(`${json.error.message || 'Bundler RPC error'}${detail}`);
+    throw new BundlerRejection(`${json.error.message || 'Bundler RPC error'}${detail}`);
   }
+  if (!('result' in json)) throw new Error('Missing RPC result for ' + method);
   return json.result as T;
 }
 
@@ -1224,28 +1426,16 @@ async function paymasterRpc<T = any>(method: string, params: unknown[]): Promise
     err.code = json.error.code;
     throw err;
   }
+  if (!('result' in json)) throw new Error('Missing RPC result for ' + method);
   return json.result as T;
-}
-
-function parsePaymasterResponse(raw: Record<string, any> | null | undefined, fallbackIsFinal: boolean): PaymasterSponsorship | undefined {
-  if (!raw || !raw.paymaster || !isAddress(String(raw.paymaster))) return undefined;
-  return {
-    paymaster: getAddress(String(raw.paymaster)),
-    paymasterData: (raw.paymasterData as Hex) || '0x',
-    paymasterVerificationGasLimit:
-      raw.paymasterVerificationGasLimit != null ? BigInt(raw.paymasterVerificationGasLimit) : 100_000n,
-    paymasterPostOpGasLimit:
-      raw.paymasterPostOpGasLimit != null ? BigInt(raw.paymasterPostOpGasLimit) : 50_000n,
-    isFinal: raw.isFinal != null ? Boolean(raw.isFinal) : fallbackIsFinal,
-  };
 }
 
 async function requestPaymasterData(
   unpacked: Record<string, unknown>,
   chainId: number,
   phase: 'stub' | 'final',
-): Promise<PaymasterSponsorship | undefined> {
-  if (!getPaymasterUrl()) return undefined;
+  prior?: PaymasterSponsorship,
+): Promise<PaymasterSponsorship> {
   const method = phase === 'stub' ? 'pm_getPaymasterStubData' : 'pm_getPaymasterData';
   try {
     const res = await paymasterRpc<Record<string, any>>(method, [
@@ -1254,20 +1444,22 @@ async function requestPaymasterData(
       toHex(chainId),
       {},
     ]);
-    return parsePaymasterResponse(res, phase === 'final');
+    return parsePaymasterResponse(res, phase === 'final', prior);
   } catch (err: any) {
     if (err?.code === -32601) {
       const legacy = await paymasterRpc<Record<string, any>>('pm_sponsorUserOperation', [
         unpacked,
         ENTRY_POINT_V07,
       ]);
-      return parsePaymasterResponse(legacy, true);
+      // A legacy response may bind the gas limits. Re-request after estimation.
+      return { ...parsePaymasterResponse(legacy, true, prior), isFinal: phase === 'final' };
     }
     throw err;
   }
 }
 
-async function estimateUserOpGas(callData: Hex): Promise<FeeEstimate> {
+async function estimateUserOpGas(callData: Hex, nonce?: bigint): Promise<FeeEstimate> {
+  const gen = sessionGeneration;
   if (!session) throw new Error('Vault locked');
   const policy = currentPolicy();
   if (!policy.canSend) throw new Error(policy.blockReason);
@@ -1287,21 +1479,16 @@ async function estimateUserOpGas(callData: Hex): Promise<FeeEstimate> {
       maxFeePerGas = (gp * 15n) / 10n;
       maxPriorityFeePerGas = gp > 1_000_000n ? gp : 1_000_000n;
     } catch {
-      // keep safe defaults
+      if (nonce !== undefined) throw new Error('Unable to read current network fees.');
     }
   }
 
-  let epNonce = 0n;
-  try {
-    epNonce = await client.readContract({
-      address: ENTRY_POINT_V07,
-      abi: ENTRY_POINT_ABI,
-      functionName: 'getNonce',
-      args: [session.vaultAddress, 0n],
-    });
-  } catch {
-    epNonce = session.zkNonce;
-  }
+  if (gen !== sessionGeneration) throw new Error('Network or vault changed.');
+  const epNonce = nonce ?? await client.readContract({
+    address: ENTRY_POINT_V07, abi: ENTRY_POINT_ABI, functionName: 'getNonce', args: [session.vaultAddress, 0n],
+  });
+  if (gen !== sessionGeneration) throw new Error('Network or vault changed.');
+  if (maxPriorityFeePerGas > maxFeePerGas) maxPriorityFeePerGas = maxFeePerGas;
 
   const isHybrid = session.activeGuardian !== ZERO_ADDRESS;
   const { factory, factoryData } = buildFactoryFields(session);
@@ -1315,7 +1502,7 @@ async function estimateUserOpGas(callData: Hex): Promise<FeeEstimate> {
         ? session.deployed ? (isHybrid ? 320_000n : 290_000n) : (isHybrid ? 2_500_000n : 2_400_000n)
         : session.scheme === 'pq-multisig'
           ? BigInt(session.multisig?.threshold ?? 2) * 140_000n + (session.deployed ? 200_000n : 2_350_000n)
-          : 6_500_000n,
+          : session.deployed ? 4_500_000n : 6_500_000n,
     ),
     preVerificationGas: toHex(
       session.scheme === 'sphincs-c7'
@@ -1333,20 +1520,10 @@ async function estimateUserOpGas(callData: Hex): Promise<FeeEstimate> {
     unpacked.factoryData = factoryData;
   }
 
-  let stubPaymaster: PaymasterSponsorship | undefined;
-  if (getPaymasterUrl()) {
-    try {
-      stubPaymaster = await requestPaymasterData(unpacked, cfg.id, 'stub');
-      if (stubPaymaster) {
-        unpacked.paymaster = stubPaymaster.paymaster;
-        unpacked.paymasterData = stubPaymaster.paymasterData;
-        unpacked.paymasterVerificationGasLimit = toHex(stubPaymaster.paymasterVerificationGasLimit);
-        unpacked.paymasterPostOpGasLimit = toHex(stubPaymaster.paymasterPostOpGasLimit);
-      }
-    } catch {
-      // Fall back to non-sponsored preview during background estimation
-    }
-  }
+  const stubPaymaster = getPaymasterUrl()
+    ? await requestPaymasterData(unpacked, cfg.id, 'stub') : undefined;
+  if (gen !== sessionGeneration) throw new Error('Network or vault changed.');
+  if (stubPaymaster) Object.assign(unpacked, sponsorshipFields(stubPaymaster));
 
   try {
     const est = await bundlerRpc<{
@@ -1355,9 +1532,12 @@ async function estimateUserOpGas(callData: Hex): Promise<FeeEstimate> {
       preVerificationGas: Hex;
     }>('eth_estimateUserOperationGas', [unpacked, ENTRY_POINT_V07]);
 
-    const callGasLimit = (BigInt(est.callGasLimit) * 12n) / 10n;
-    const verificationGasLimit = (BigInt(est.verificationGasLimit) * 12n) / 10n;
-    const preVerificationGas = (BigInt(est.preVerificationGas) * 115n) / 100n;
+    const callGasLimit = estimatedGas(est.callGasLimit, 120n);
+    // Dummy proofs may stop early. Keep the configured scheme/deployment floor.
+    const measured = estimatedGas(est.verificationGasLimit, 120n);
+    const floor = BigInt(String(unpacked.verificationGasLimit));
+    const verificationGasLimit = measured > floor ? measured : floor;
+    const preVerificationGas = estimatedGas(est.preVerificationGas, 115n);
     const totalGas = callGasLimit + verificationGasLimit + preVerificationGas;
     return {
       callGasLimit,
@@ -1370,6 +1550,7 @@ async function estimateUserOpGas(callData: Hex): Promise<FeeEstimate> {
       paymaster: stubPaymaster,
     };
   } catch {
+    if (gen !== sessionGeneration || !session) throw new Error('Network or vault changed.');
     // Calibrated fallback when bundler cannot simulate an unfunded counterfactual vault
   }
 
@@ -1400,11 +1581,63 @@ async function estimateUserOpGas(callData: Hex): Promise<FeeEstimate> {
   };
 }
 
+const OFFLINE_VALIDATOR_ABI = parseAbi([
+  'function isValidCommitment(bytes32 commitment) view returns (bool)',
+  'function verify(bytes32 commitment, bytes32 messageHash, uint256 zkNonce, uint256 chainId, bytes proofData) view returns (bool)',
+  'function verifyEip1271(bytes32 commitment, address account, bytes32 digest, uint256 chainId, bytes proofData) view returns (bool)',
+]);
+
+function assertCurrent(gen: number) {
+  if (gen !== sessionGeneration || !session) throw new SessionChangedError('Vault or network changed. Start again.');
+}
+
+// Proposals can change without advancing authEpoch. Compare the whole
+// configuration the user reviewed, including pending targets and deadlines.
+function signingConfiguration(s: VaultSession) {
+  return [s.vaultAddress, s.authEpoch, s.activeValidator, s.idCom, s.activeGuardian, s.paused,
+    s.pendingIdCom, s.rotationUnlocksAt, s.pendingValidator, s.pendingValidatorIdCom,
+    s.validatorUpgradeUnlocksAt, s.guardianUpdatePending, s.pendingGuardian, s.guardianUpdateUnlocksAt].join('|');
+}
+
+async function syncForSignature(gen: number) {
+  assertCurrent(gen);
+  const reviewed = signingConfiguration(session!);
+  await refreshVaultState();
+  assertCurrent(gen);
+  if (!currentPolicy().canSend) throw new Error(currentPolicy().blockReason);
+  if (reviewed !== signingConfiguration(session!)) {
+    throw new Error('Vault configuration changed. Review Settings before signing.');
+  }
+}
+
 async function submitVaultUserOp(
   callData: Hex,
   actionTitle: string,
   options: { requiredEthValueWei?: bigint; allowWhilePaused?: boolean } = {},
-): Promise<{ txHash?: Hex; userOpHash: Hex }> {
+) {
+  if (signing) throw new Error('Another authorization is in progress.');
+  if (session && pendingOps.has(pendingStorageKey(activeChainSlug, session.vaultAddress))) {
+    throw new Error('An earlier UserOp is unresolved. Check confirmation before submitting another operation.');
+  }
+  signing = true;
+  const gen = sessionGeneration;
+  try {
+    return await performVaultUserOp(callData, actionTitle, options, gen);
+  } catch (error) {
+    // A lock can finish during a wallet request, receipt read or post-revert refresh.
+    assertCurrent(gen);
+    throw error;
+  } finally {
+    signing = false;
+  }
+}
+
+async function performVaultUserOp(
+  callData: Hex,
+  actionTitle: string,
+  options: { requiredEthValueWei?: bigint; allowWhilePaused?: boolean },
+  gen: number,
+): Promise<{ txHash: Hex; userOpHash: Hex }> {
   if (!session) throw new Error('Vault is locked');
   const policy = currentPolicy();
   if (!policy.canSend) {
@@ -1416,81 +1649,50 @@ async function submitVaultUserOp(
 
   // Refresh live on-chain vault state immediately prior to signing (prevents stale zkNonce / authEpoch / guardian)
   showOverlay('Syncing On-Chain State', `Reading fresh nonce, authEpoch & guardian from ${cfg.name}...`);
-  const [vaultCode, ethBal] = await Promise.all([
-    client.getCode({ address: session.vaultAddress }),
-    client.getBalance({ address: session.vaultAddress }),
-  ]);
-  const isDeployedNow = Boolean(vaultCode && vaultCode !== '0x');
-  session.deployed = isDeployedNow;
-  if (isDeployedNow) {
-    const [freshValidator, freshIdCom, freshGuardian, freshZkNonce, freshAuthEpoch, freshPaused] = await Promise.all([
-      client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'validator' }),
-      client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'idCom' }),
-      client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'guardian' }),
-      client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'zkNonce' }),
-      client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'authEpoch' }),
-      client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'paused' }),
-    ]);
-    session.activeValidator = getAddress(freshValidator);
-    session.idCom = freshIdCom;
-    session.activeGuardian = getAddress(freshGuardian);
-    session.zkNonce = freshZkNonce;
-    session.authEpoch = BigInt(freshAuthEpoch);
-    session.paused = freshPaused;
-    if (session.activeValidator.toLowerCase() === V2_CONTRACTS.sphincsC7Validator.toLowerCase()) {
-      session.scheme = 'sphincs-c7';
-    } else if (session.activeValidator.toLowerCase() === V2_CONTRACTS.starkVerifierV2.toLowerCase()) {
-      session.scheme = 'stark-v2';
-    } else if (session.activeValidator.toLowerCase() === V2_CONTRACTS.pqMultisigValidator.toLowerCase()) {
-      session.scheme = 'pq-multisig';
-    }
-  } else {
-    session.activeValidator = session.initialValidator;
-    session.activeGuardian = session.initialGuardian;
-    session.zkNonce = 0n;
-    session.authEpoch = 0n;
-    session.paused = false;
-  }
+  await syncForSignature(gen);
+  if (session.zkNonce >= 1n << 64n) throw new Error('Current zkNonce exceeds the uint64 signer range.');
+  const ethBal = assetBalances[0].balance;
 
   if (session.paused && !options.allowWhilePaused) {
     throw new Error('Vault is currently PAUSED on-chain. Unpause in Settings before submitting this action.');
   }
 
   showOverlay('Estimating UserOp Gas', `Querying ${cfg.name} RPC & ERC-4337 v0.7 bundler...`);
-  const [epNonce, fee] = await Promise.all([
-    client.readContract({
-      address: ENTRY_POINT_V07,
-      abi: ENTRY_POINT_ABI,
-      functionName: 'getNonce',
-      args: [session.vaultAddress, 0n],
-    }),
-    estimateUserOpGas(callData),
-  ]);
+  const epNonce = await client.readContract({
+    address: ENTRY_POINT_V07, abi: ENTRY_POINT_ABI, functionName: 'getNonce', args: [session.vaultAddress, 0n],
+  });
+  assertCurrent(gen);
+  const sponsorUrl = getPaymasterUrl();
+  const fee = await estimateUserOpGas(callData, epNonce);
+  assertCurrent(gen);
 
   const { factory, factoryData, initCode } = buildFactoryFields(session);
-  let activePaymaster: PaymasterSponsorship | undefined = fee.paymaster;
-  if (getPaymasterUrl()) {
-    if (!activePaymaster || !activePaymaster.isFinal) {
-      showOverlay('Requesting Paymaster Sponsorship', 'Querying configured ERC-7677 paymaster endpoint...');
-      const pmUnpacked: Record<string, unknown> = {
-        sender: session.vaultAddress,
-        nonce: toHex(epNonce),
-        callData,
-        callGasLimit: toHex(fee.callGasLimit),
-        verificationGasLimit: toHex(fee.verificationGasLimit),
-        preVerificationGas: toHex(fee.preVerificationGas),
-        maxFeePerGas: toHex(fee.maxFeePerGas),
-        maxPriorityFeePerGas: toHex(fee.maxPriorityFeePerGas),
-        signature: dummySignatureForSession(session, session.activeGuardian !== ZERO_ADDRESS),
-      };
-      if (factory && factoryData) {
-        pmUnpacked.factory = factory;
-        pmUnpacked.factoryData = factoryData;
-      }
-      activePaymaster = await requestPaymasterData(pmUnpacked, cfg.id, 'final');
-    }
+  let activePaymaster = fee.paymaster;
+  if (sponsorUrl !== getPaymasterUrl() || (!!sponsorUrl !== !!activePaymaster)) {
+    throw new Error('Paymaster settings changed. Review sponsorship before retrying.');
+  }
+  if (activePaymaster && !activePaymaster.isFinal) {
+    showOverlay('Requesting Paymaster Sponsorship', 'Waiting for final approval…');
+    activePaymaster = await requestPaymasterData({
+      sender: session.vaultAddress, nonce: toHex(epNonce), callData,
+      callGasLimit: toHex(fee.callGasLimit), verificationGasLimit: toHex(fee.verificationGasLimit),
+      preVerificationGas: toHex(fee.preVerificationGas), maxFeePerGas: toHex(fee.maxFeePerGas),
+      maxPriorityFeePerGas: toHex(fee.maxPriorityFeePerGas),
+      signature: dummySignatureForSession(session, session.activeGuardian !== ZERO_ADDRESS),
+      ...(factory ? { factory, factoryData } : {}), ...sponsorshipFields(activePaymaster),
+    }, cfg.id, 'final', activePaymaster);
+    assertCurrent(gen);
   }
 
+  if (activePaymaster) {
+    // Sponsorship can bind exact limits. Use identical fields for hashing and submission.
+    for (const key of ['callGasLimit', 'verificationGasLimit', 'preVerificationGas'] as const) {
+      const limit = activePaymaster[key];
+      if (limit === undefined) continue;
+      if (limit === 0n) throw new Error('Paymaster returned an unusable gas limit.');
+      fee[key] = limit;
+    }
+  }
   const requiredEthValue = options.requiredEthValueWei ?? 0n;
   const totalNeededEth = activePaymaster ? requiredEthValue : requiredEthValue + fee.totalEstimatedEthWei;
   if (ethBal < totalNeededEth) {
@@ -1527,6 +1729,7 @@ async function submitVaultUserOp(
     args: [packedForHash],
   });
 
+  assertCurrent(gen);
   // Bind PQ signature to ZkAceAccountV2.pqUserOpMessage(address(this), guardian, authEpoch, userOpHash)
   const scopedPqMsg = computePqUserOpMessage(
     session.vaultAddress,
@@ -1543,10 +1746,13 @@ async function submitVaultUserOp(
       chainId: cfg.id,
       vaultAddress: session.vaultAddress,
       guardian: session.activeGuardian,
-      authEpoch: Number(session.authEpoch),
-      zkNonce: Number(session.zkNonce),
+      authEpoch: session.authEpoch.toString(),
+      zkNonce: session.zkNonce.toString(),
       digest: userOpHash,
       summary: actionTitle,
+      callData,
+      maxFeePerGas: fee.maxFeePerGas.toString(),
+      paymaster: activePaymaster?.paymaster,
       ...(session.multisig
         ? { multisig: { threshold: session.multisig.threshold, signers: session.multisig.sortedSigners } }
         : {}),
@@ -1563,6 +1769,11 @@ async function submitVaultUserOp(
           if (bytes !== expected) {
             throw new Error(`Expected ${expected}-byte assembled ${threshold}-of-${sortedSigners.length} multisig signature (got ${bytes} B).`);
           }
+          const valid = await client.readContract({
+            address: activeSession.activeValidator, abi: OFFLINE_VALIDATOR_ABI, functionName: 'verify',
+            args: [activeSession.idCom, scopedPqMsg, activeSession.zkNonce, BigInt(cfg.id), sig],
+          });
+          if (!valid) throw new Error('Multisig signature does not match this request.');
           return;
         }
         if (activeSession.scheme === 'sphincs-c7') {
@@ -1596,12 +1807,13 @@ async function submitVaultUserOp(
     });
   }
 
+  assertCurrent(gen);
   let finalSignature: Hex = auth.signature;
   let finalByteLength = auth.byteLength;
   if (session.activeGuardian !== ZERO_ADDRESS) {
     showOverlay(
-      '2-of-2 Hardware Guardian EIP-712 Cosignature',
-      `Review & confirm EIP-712 HybridUserOp on your hardware wallet (${session.activeGuardian.slice(0, 10)}...) for ${actionTitle}...`,
+      '2-of-2 Guardian EIP-712 Cosignature',
+      `Check the UserOp hash and counters independently before approving in your wallet (${session.activeGuardian.slice(0, 10)}...) for ${actionTitle}...`,
     );
     const typedData = buildHybridUserOpTypedData({
       chainId: cfg.id,
@@ -1611,6 +1823,7 @@ async function submitVaultUserOp(
       authEpoch: session.authEpoch,
     });
     const ecSig = await signHybridTypedDataWithEip1193(typedData, session.activeGuardian, cfg.id);
+    assertCurrent(gen);
     finalSignature = concat([auth.signature, ecSig]);
     finalByteLength = auth.byteLength + 65;
   }
@@ -1642,30 +1855,146 @@ async function submitVaultUserOp(
     unpackedFinal.paymasterPostOpGasLimit = toHex(activePaymaster.paymasterPostOpGasLimit);
   }
 
-  const submittedHash = await bundlerRpc<Hex>('eth_sendUserOperation', [unpackedFinal, ENTRY_POINT_V07]);
-
-  showOverlay('Awaiting On-Chain Confirmation', `UserOp ${submittedHash.slice(0, 14)}... accepted by bundler.`);
-
-  for (let i = 0; i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 2000));
+  assertCurrent(gen);
+  // Preserve the identifier before dispatch. Reload can happen during the
+  // POST or the first receipt read, long before polling times out.
+  const persisted = savePendingOp(userOpHash);
+  try {
+    let submittedHash: Hex;
     try {
-      const receipt = await bundlerRpc<{ success?: boolean; receipt?: { transactionHash?: Hex } } | null>(
-        'eth_getUserOperationReceipt',
-        [submittedHash],
-      );
-      if (receipt) {
-        const txHash = receipt.receipt?.transactionHash;
-        if (receipt.success === false) {
-          throw new Error(`UserOp reverted on-chain (tx ${txHash || submittedHash})`);
-        }
-        return { txHash, userOpHash: submittedHash };
-      }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('reverted on-chain')) throw err;
+      submittedHash = await bundlerRpc<Hex>('eth_sendUserOperation', [unpackedFinal, ENTRY_POINT_V07]);
+    } catch (error) {
+      if (error instanceof BundlerRejection) throw error;
+      const hint = error instanceof BundlerNotice ? ' ' + error.message : '';
+      throw new PendingOperation(userOpHash, hint + ' No definitive acknowledgement. The bundler may already have this operation.');
     }
+    assertCurrent(gen);
+    if (typeof submittedHash !== 'string' || submittedHash.toLowerCase() !== userOpHash.toLowerCase()) {
+      throw new PendingOperation(userOpHash, ' Bundler returned an unexpected hash.');
+    }
+    showOverlay('Awaiting On-Chain Confirmation', 'Bundler accepted UserOp ' + submittedHash + '.');
+    const poll = new AbortController();
+    receiptPoll = poll;
+    $('btn-check-later').hidden = false;
+    try {
+      const result = await confirmOperation(submittedHash, async () => {
+        assertCurrent(gen);
+        return bundlerRpc('eth_getUserOperationReceipt', [submittedHash], poll.signal);
+      }, 30, undefined, poll.signal, { entryPoint: ENTRY_POINT_V07, sender: session.vaultAddress });
+      assertCurrent(gen);
+      clearSavedPendingOp();
+      return result;
+    } finally {
+      if (receiptPoll === poll) {
+        receiptPoll = undefined;
+        $('btn-check-later').hidden = true;
+      }
+    }
+  } catch (err) {
+    assertCurrent(gen);
+    if (err instanceof BundlerRejection || err instanceof RevertedOperation) {
+      clearSavedPendingOp();
+      if (err instanceof RevertedOperation) await refreshVaultState();
+    } else {
+      showPending(userOpHash, persisted);
+    }
+    throw err;
   }
+}
 
-  return { userOpHash: submittedHash };
+function pendingStorageKey(slug: ChainConfig['slug'], vaultAddress: Address): string {
+  return `${PENDING_OP_STORAGE_PREFIX}${slug}:${vaultAddress.toLowerCase()}`;
+}
+
+function savePendingOp(hash: Hex): boolean {
+  const key = pendingStorageKey(activeChainSlug, session!.vaultAddress);
+  pendingOps.set(key, hash);
+  try {
+    sessionStorage.setItem(key, hash);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearSavedPendingOp(slug = activeChainSlug) {
+  if (!session) return;
+  const key = pendingStorageKey(slug, session.vaultAddress);
+  pendingOps.delete(key);
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // Storage can be disabled even for a tab with an active vault.
+  }
+}
+
+function restorePendingOp() {
+  $('pending-operation').replaceChildren();
+  if (!session) return;
+  const key = pendingStorageKey(activeChainSlug, session.vaultAddress);
+  let saved: string | null = null;
+  try {
+    saved = sessionStorage.getItem(key);
+  } catch {
+    // Fall back to this page's in-memory record.
+  }
+  const hash = pendingOps.get(key) ?? saved;
+  if (!hash || !/^0x[0-9a-f]{64}$/i.test(hash)) return;
+  pendingOps.set(key, hash as Hex);
+  showPending(hash as Hex, saved === hash);
+}
+
+function showPending(hash: Hex, persisted: boolean) {
+  const gen = sessionGeneration;
+  const box = $('pending-operation');
+  const dismiss = document.createElement('button');
+  dismiss.className = 'btn btn-secondary btn-sm';
+  dismiss.textContent = 'Forget after checking';
+  dismiss.addEventListener('click', () => {
+    if (gen !== sessionGeneration || signing || button.disabled) return;
+    if (!window.confirm('Only forget this operation if you independently confirmed it was dropped. Forgetting does not cancel it. A retry can duplicate the action. Continue?')) return;
+    clearSavedPendingOp();
+    box.replaceChildren();
+    $('send-inline-error').textContent = '';
+  });
+  const button = document.createElement('button');
+  button.className = 'btn btn-secondary btn-sm';
+  button.textContent = 'Check confirmation';
+  button.addEventListener('click', async () => {
+    if (signing || gen !== sessionGeneration) return;
+    button.disabled = true;
+    dismiss.disabled = true;
+    try {
+      await confirmOperation(hash, async () => {
+        assertCurrent(gen);
+        return bundlerRpc('eth_getUserOperationReceipt', [hash]);
+      }, 1, undefined, undefined, { entryPoint: ENTRY_POINT_V07, sender: session?.vaultAddress });
+      if (gen !== sessionGeneration) return;
+      clearSavedPendingOp();
+      box.replaceChildren();
+      $('send-inline-error').textContent = '';
+      showToast('success', 'UserOp confirmed on-chain. Review the updated vault before sending again.');
+      await refreshVaultState();
+    } catch (error) {
+      if (error instanceof SessionChangedError || gen !== sessionGeneration) return;
+      if (error instanceof RevertedOperation) {
+        clearSavedPendingOp();
+        box.replaceChildren();
+        $('send-inline-error').textContent = '';
+        showToast('error', error instanceof Error ? error.message : String(error));
+        // On-chain revert still consumed zkNonce and gas during validateUserOp; sync UI state immediately.
+        await refreshVaultState();
+      } else {
+        showToast('warn', error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      button.disabled = false;
+      dismiss.disabled = false;
+    }
+  });
+  const retention = persisted ? 'Saved for this tab until lock.' : 'Storage unavailable. Copy the hash before reloading.';
+  box.replaceChildren('Pending UserOp on ' + getActiveChain().name + ' ' + hash + '. ' + retention +
+    ' Keep the hash before locking. Check before sending again. ', dismiss, button);
 }
 
 // ── Send Screen Logic ──────────────────────────────────────
@@ -1677,7 +2006,8 @@ function populateSendAssets() {
   for (const a of assetBalances) {
     const opt = document.createElement('option');
     opt.value = a.id;
-    opt.textContent = currentPolicy().canSend
+    opt.disabled = Boolean(a.unavailable);
+    opt.textContent = a.unavailable ? a.symbol + ' — balance unavailable' : currentPolicy().canSend
       ? `${a.symbol} — ${formatTrimmed(a.balance, a.decimals, a.decimals <= 6 ? 2 : 5)} available`
       : `${a.symbol} (Locked — Preview Only)`;
     sel.appendChild(opt);
@@ -1745,6 +2075,8 @@ function buildSendCallData(asset: AssetBalance, to: Address, amountWei: bigint):
 }
 
 function scheduleFeeEstimate() {
+  ++estimateGeneration;
+  lastFeeEstimate = null;
   if (estimateTimer) window.clearTimeout(estimateTimer);
   estimateTimer = window.setTimeout(runSendFeeEstimate, 350);
 }
@@ -1759,7 +2091,7 @@ async function runSendFeeEstimate() {
   }
 
   const gen = sessionGeneration;
-  $('send-inline-error').textContent = '';
+  const estimateId = ++estimateGeneration;
 
   let callData: Hex;
   if (sendMode === 'batch') {
@@ -1771,7 +2103,7 @@ async function runSendFeeEstimate() {
       return;
     }
     try {
-      const calls = parseBatchCallsJson(rawBatch, session.vaultAddress);
+      const calls = parseBatchCallsJson(rawBatch, session.vaultAddress, getActiveChain().id);
       callData = encodeFunctionData({
         abi: ACCOUNT_V2_ABI,
         functionName: 'executeBatch',
@@ -1795,7 +2127,7 @@ async function runSendFeeEstimate() {
     }
     let valWei: bigint;
     try {
-      valWei = parseUnits(valRaw, 18);
+      valWei = parseExactUnits(valRaw, 18);
       if (valWei < 0n) throw new Error('negative');
     } catch {
       $('fee-estimate').textContent = 'Invalid ETH value';
@@ -1821,7 +2153,7 @@ async function runSendFeeEstimate() {
 
     let amountWei: bigint;
     try {
-      amountWei = parseUnits(amtRaw, asset.decimals);
+      amountWei = parseExactUnits(amtRaw, asset.decimals);
       if (amountWei <= 0n) throw new Error('Amount must be positive');
     } catch {
       $('fee-estimate').textContent = 'Invalid amount';
@@ -1834,24 +2166,25 @@ async function runSendFeeEstimate() {
   $('fee-estimate').textContent = 'Estimating...';
   try {
     const est = await estimateUserOpGas(callData);
-    if (gen !== sessionGeneration) return;
+    if (gen !== sessionGeneration || estimateId !== estimateGeneration) return;
     lastFeeEstimate = est;
     const ethStr = formatTrimmed(est.totalEstimatedEthWei, 18, 6);
     const usdFee = Number(formatEther(est.totalEstimatedEthWei)) * (usdPrices.ethereum || 0);
     $('fee-estimate').textContent = est.paymaster
-      ? 'Sponsored by Paymaster (0 ETH gas)'
+      ? est.paymaster.isFinal ? 'Paymaster quoted (check its terms)' : 'Sponsorship pending final approval'
       : usdFee > 0
         ? `~${ethStr} ETH (${formatUsd(usdFee)})`
         : `~${ethStr} ETH`;
     $('fee-source').textContent = est.paymaster
-      ? 'ERC-7677 Paymaster + Bundler'
+      ? 'Paymaster + ' + (est.source === 'bundler' ? 'bundler' : 'fallback estimate')
       : est.source === 'bundler'
         ? 'Live Bundler Estimate'
         : 'Calibrated v2 Fallback';
   } catch {
-    if (gen !== sessionGeneration) return;
+    if (gen !== sessionGeneration || estimateId !== estimateGeneration) return;
     $('fee-estimate').textContent = 'Unavailable';
-    $('fee-source').textContent = 'Check RPC/Bundler';
+    lastFeeEstimate = null;
+    $('fee-source').textContent = getPaymasterUrl() ? 'Check RPC, bundler or sponsorship' : 'Check RPC or bundler';
   }
 }
 
@@ -1881,7 +2214,7 @@ async function handleSendSubmit() {
     const rawBatch = $<HTMLTextAreaElement>('batch-json-input').value.trim();
     let calls;
     try {
-      calls = parseBatchCallsJson(rawBatch, session.vaultAddress);
+      calls = parseBatchCallsJson(rawBatch, session.vaultAddress, getActiveChain().id);
     } catch (err) {
       const d = document.createElement('div');
       d.className = 'alert alert-error';
@@ -1910,6 +2243,7 @@ async function handleSendSubmit() {
       showScreen('dashboard');
       await refreshVaultState();
     } catch (err) {
+      if (err instanceof SessionChangedError) return;
       hideOverlay();
       const d = document.createElement('div');
       d.className = 'alert alert-error';
@@ -1939,7 +2273,7 @@ async function handleSendSubmit() {
     }
     let valWei: bigint;
     try {
-      valWei = parseUnits(valRaw, 18);
+      valWei = parseExactUnits(valRaw, 18);
       if (valWei < 0n) throw new Error('neg');
     } catch {
       const d = document.createElement('div');
@@ -1977,6 +2311,7 @@ async function handleSendSubmit() {
       showScreen('dashboard');
       await refreshVaultState();
     } catch (err) {
+      if (err instanceof SessionChangedError) return;
       hideOverlay();
       const d = document.createElement('div');
       d.className = 'alert alert-error';
@@ -1990,7 +2325,10 @@ async function handleSendSubmit() {
   const toRaw = $<HTMLInputElement>('send-to').value.trim();
   const amtRaw = $<HTMLInputElement>('send-amount').value.trim();
 
-  if (!asset) return;
+  if (!asset || asset.unavailable) {
+    showToast('error', 'Asset balance unavailable. Refresh and try again.');
+    return;
+  }
   if (!isAddress(toRaw)) {
     const d = document.createElement('div');
     d.className = 'alert alert-error';
@@ -2001,7 +2339,7 @@ async function handleSendSubmit() {
 
   let amountWei: bigint;
   try {
-    amountWei = parseUnits(amtRaw, asset.decimals);
+    amountWei = parseExactUnits(amtRaw, asset.decimals);
     if (amountWei <= 0n) throw new Error('zero');
   } catch {
     const d = document.createElement('div');
@@ -2046,6 +2384,7 @@ async function handleSendSubmit() {
     showScreen('dashboard');
     await refreshVaultState();
   } catch (err) {
+    if (err instanceof SessionChangedError) return;
     hideOverlay();
     const d = document.createElement('div');
     d.className = 'alert alert-error';
@@ -2060,10 +2399,12 @@ async function unlockWithMnemonic(
   mnemonic: string,
   preferredScheme: Scheme,
   initialGuardian: Address = ZERO_ADDRESS,
+  deployedAddress?: Address,
+  creating = false,
 ) {
   const normalized = mnemonic.trim().toLowerCase().replace(/\s+/g, ' ');
   if (!validateMnemonic(normalized, wordlist)) {
-    throw new Error('Invalid BIP-39 recovery phrase. Please check all 24 words.');
+    throw new Error('Invalid English BIP-39 phrase. Check the words, order and checksum.');
   }
   const normalizedGuardian =
     initialGuardian && initialGuardian !== ZERO_ADDRESS ? getAddress(initialGuardian) : ZERO_ADDRESS;
@@ -2085,7 +2426,7 @@ async function unlockWithMnemonic(
     let idCom: Hex =
       scheme === 'sphincs-c7' ? derived.sphincsCom : (derived.starkCom as Hex);
     let initialValidator = validatorForScheme(scheme);
-    let vaultAddress = computeCounterfactualVaultAddress(
+    let vaultAddress = deployedAddress ?? computeCounterfactualVaultAddress(
       initialValidator,
       idCom,
       0n,
@@ -2093,11 +2434,16 @@ async function unlockWithMnemonic(
       normalizedGuardian,
     );
 
+    // Recovery by phrase may need an alternate STARK address. Check on demand.
+    if (!creating && !deployedAddress && scheme === 'sphincs-c7' && activeReadiness.status !== 'verified') {
+      await runChainReadinessCheck(gen);
+      if (gen !== sessionGeneration) return;
+    }
     // Only query alternate deployed vault when active chain is already verified
-    if (activeReadiness.status === 'verified' && activeReadiness.schemeVerified['stark-v2'] && scheme === 'sphincs-c7') {
+    if (!creating && !deployedAddress && activeReadiness.status === 'verified' && activeReadiness.schemeVerified['stark-v2'] && scheme === 'sphincs-c7') {
       const client = getPublicClient();
-      const primaryCode = await client.getCode({ address: vaultAddress }).catch(() => '0x');
-      if (!primaryCode || primaryCode === '0x') {
+      const primaryCode = await client.getCode({ address: vaultAddress }).catch(() => null);
+      if (primaryCode !== null && (!primaryCode || primaryCode === '0x')) {
         try {
           const starkInfo = await callWorker<{ starkCom: Hex }>('computeStarkCommitment');
           const starkAddr = computeCounterfactualVaultAddress(
@@ -2126,6 +2472,9 @@ async function unlockWithMnemonic(
     session = {
       scheme,
       watchOnly: false,
+      existingOnly: !!deployedAddress,
+      initialIdCom: idCom,
+      stateError: 'Checking vault identity…',
       initialValidator,
       activeValidator: initialValidator,
       initialGuardian: normalizedGuardian,
@@ -2151,16 +2500,32 @@ async function unlockWithMnemonic(
     hideOverlay();
     showScreen('dashboard');
     applyReadinessToUi();
+    restorePendingOp();
     resetIdleTimer();
+    startVaultRefresh();
     await Promise.all([fetchUsdPrices(), refreshVaultState()]);
 
-    if (refreshInterval) window.clearInterval(refreshInterval);
-    refreshInterval = window.setInterval(() => {
-      if (session) void refreshVaultState();
-    }, 30_000);
   } catch (err) {
     hideOverlay();
     throw err;
+  }
+}
+
+async function retireWorker() {
+  const closingWorker = worker;
+  if (closingWorker) {
+    for (const entry of workerPending.values()) entry.reject(new Error('Vault locked.'));
+    workerPending.clear();
+    try {
+      await callWorker('lock');
+    } catch {
+      // Even when cleanup fails, retire the old worker and its WASM instance.
+    } finally {
+      if (worker === closingWorker) {
+        closingWorker.terminate();
+        worker = null;
+      }
+    }
   }
 }
 
@@ -2171,15 +2536,12 @@ async function openWatchOnlyVault(params: {
   multisig?: { threshold: number; sortedSigners: Hex[] };
 }) {
   const gen = ++sessionGeneration;
-  try {
-    await callWorker('lock');
-  } catch {
-    // ignore
-  }
+  await retireWorker();
   if (gen !== sessionGeneration) return;
 
   const initialValidator = validatorForScheme(params.scheme);
-  const vaultAddress = computeCounterfactualVaultAddress(
+  const deployedAddress = recoveryAddress($<HTMLInputElement>('watch-address').value);
+  const vaultAddress = deployedAddress ?? computeCounterfactualVaultAddress(
     initialValidator,
     params.idCom,
     0n,
@@ -2190,6 +2552,9 @@ async function openWatchOnlyVault(params: {
   session = {
     scheme: params.scheme,
     watchOnly: true,
+    existingOnly: !!deployedAddress,
+    initialIdCom: params.idCom,
+    stateError: 'Checking vault identity…',
     multisig: params.multisig,
     initialValidator,
     activeValidator: initialValidator,
@@ -2215,17 +2580,41 @@ async function openWatchOnlyVault(params: {
 
   showScreen('dashboard');
   applyReadinessToUi();
+  restorePendingOp();
   resetIdleTimer();
+  startVaultRefresh();
   await Promise.all([fetchUsdPrices(), refreshVaultState()]);
+}
+
+function startVaultRefresh() {
   if (refreshInterval) window.clearInterval(refreshInterval);
   refreshInterval = window.setInterval(() => {
-    if (session) void refreshVaultState();
+    if (session && !signing && activeReadiness.status !== 'checking' && !document.querySelector('.modal-backdrop.active, .proof-overlay.active, input:focus, textarea:focus, select:focus')) void refreshVaultState();
   }, 30_000);
 }
 
 async function lockVault(notice?: string) {
+  receiptPoll?.abort();
+  for (const chain of Object.values(CHAINS)) clearSavedPendingOp(chain.slug);
   sessionGeneration++;
+  ++readinessGeneration;
+  clearLookup();
+  $<HTMLDetailsElement>('support').open = false;
+  qrGeneration++;
+  $('pending-operation').replaceChildren();
+  $('send-inline-error').textContent = '';
+  $('global-toast').replaceChildren();
+  endpointFormChain = undefined;
+  hideOverlay();
+  document.querySelectorAll('.modal-backdrop').forEach(el => toggleDialog(el.id, false));
+  for (const id of ['import-address', 'watch-address', 'rotate-commitments', 'send-to', 'send-amount',
+    'exec-value', 'exec-target', 'exec-data', 'import-guardian', 'watch-guardian-input']) {
+    $<HTMLInputElement>(id).value = '';
+  }
   session = null;
+  localNodeConfirmed = false;
+  activeReadiness = offlinePreview(getActiveChain().id);
+  selectedRead = undefined;
   pendingCreateMnemonic = null;
   assetBalances = [];
   lastFeeEstimate = null;
@@ -2243,6 +2632,9 @@ async function lockVault(notice?: string) {
   }
   $('mnemonic-display').textContent = '';
   $('qr-display').textContent = '';
+  $('settings-backup').textContent = '';
+  $('rotate-backup').textContent = '';
+  $('guardian-backup').textContent = '';
   $('vault-addr-display').textContent = 'Locked';
   $('receive-addr').textContent = 'Locked';
   $<HTMLTextAreaElement>('import-mnemonic').value = '';
@@ -2251,25 +2643,21 @@ async function lockVault(notice?: string) {
   $<HTMLTextAreaElement>('eip1271-sig-out').value = '';
   $<HTMLInputElement>('eip1271-digest-out').value = '';
   $('eip1271-result-wrap').style.display = 'none';
-  $('modal-eip1271').classList.remove('active');
+  toggleDialog('modal-eip1271', false);
   $<HTMLInputElement>('watch-idcom-input').value = '';
   $<HTMLTextAreaElement>('watch-ms-signers').value = '';
   $<HTMLTextAreaElement>('batch-json-input').value = '';
   $<HTMLTextAreaElement>('airgap-req-out').value = '';
   $<HTMLTextAreaElement>('airgap-sig-input').value = '';
-  $('modal-airgap').classList.remove('active');
+  toggleDialog('modal-airgap', false);
   if (airgapPending) {
     airgapPending.reject(new Error('Vault locked.'));
     airgapPending = null;
   }
-  try {
-    await callWorker('lock');
-  } catch {
-    // ignore
-  }
+  await retireWorker();
   showScreen('onboard');
   applyReadinessToUi();
-  showToast('info', notice || 'Vault locked. All secret keys zeroized in Web Worker memory.');
+  showToast('info', notice || 'Vault locked. Clear any recovery words from your clipboard.');
 }
 
 // ── Security Actions (Pause, Revoke, Rotate, Upgrade) ──────
@@ -2299,6 +2687,7 @@ async function handlePauseToggle() {
     );
     await refreshVaultState();
   } catch (err) {
+    if (err instanceof SessionChangedError) return;
     hideOverlay();
     showToast('error', err instanceof Error ? err.message : String(err));
   }
@@ -2312,10 +2701,14 @@ async function handleSignEip1271Click() {
     return;
   }
   $('eip1271-modal-error').textContent = '';
+  clearSignatureResult();
+  toggleDialog('modal-eip1271', true);
+}
+
+function clearSignatureResult() {
   $('eip1271-result-wrap').style.display = 'none';
   $<HTMLTextAreaElement>('eip1271-sig-out').value = '';
   $<HTMLInputElement>('eip1271-digest-out').value = '';
-  $('modal-eip1271').classList.add('active');
 }
 
 async function handleSignEip1271Submit() {
@@ -2332,7 +2725,11 @@ async function handleSignEip1271Submit() {
     return;
   }
 
-  const raw = $<HTMLTextAreaElement>('eip1271-input').value.trim();
+  if (signing) return;
+  clearSignatureResult();
+  const gen = sessionGeneration;
+  const raw = $<HTMLTextAreaElement>('eip1271-input').value;
+  const mode = $<HTMLSelectElement>('eip1271-mode').value;
   if (!raw) {
     const d = document.createElement('div');
     d.className = 'alert alert-error';
@@ -2345,35 +2742,17 @@ async function handleSignEip1271Submit() {
   const cfg = getActiveChain();
 
   try {
+    signing = true;
     showOverlay('Syncing EIP-1271 State', `Reading fresh guardian, authEpoch & pause state on ${cfg.name}...`);
-    const code = await client.getCode({ address: session.vaultAddress });
-    const isDeployedNow = Boolean(code && code !== '0x');
-    session.deployed = isDeployedNow;
-    if (isDeployedNow) {
-      const [freshValidator, freshGuardian, freshAuthEpoch, freshPaused] = await Promise.all([
-        client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'validator' }),
-        client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'guardian' }),
-        client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'authEpoch' }),
-        client.readContract({ address: session.vaultAddress, abi: ACCOUNT_V2_ABI, functionName: 'paused' }),
-      ]);
-      session.activeValidator = getAddress(freshValidator);
-      session.activeGuardian = getAddress(freshGuardian);
-      session.authEpoch = BigInt(freshAuthEpoch);
-      session.paused = freshPaused;
-      if (session.activeValidator.toLowerCase() === V2_CONTRACTS.sphincsC7Validator.toLowerCase()) {
-        session.scheme = 'sphincs-c7';
-      } else if (session.activeValidator.toLowerCase() === V2_CONTRACTS.starkVerifierV2.toLowerCase()) {
-        session.scheme = 'stark-v2';
-      } else if (session.activeValidator.toLowerCase() === V2_CONTRACTS.pqMultisigValidator.toLowerCase()) {
-        session.scheme = 'pq-multisig';
-      }
-    }
+    await syncForSignature(gen);
+    const isDeployedNow = session.deployed;
 
     if (session.paused) {
       throw new Error('Vault is PAUSED on-chain: ZkAceAccountV2.isValidSignature rejects all signatures while paused.');
     }
 
-    const digest: Hex = /^0x[0-9a-fA-F]{64}$/.test(raw) ? (raw as Hex) : hashMessage(raw);
+    if (mode === 'digest' && !/^0x[0-9a-fA-F]{64}$/.test(raw)) throw new Error('Enter an exact 32-byte digest.');
+    const digest: Hex = mode !== 'text' && /^0x[0-9a-fA-F]{64}$/.test(raw) ? (raw as Hex) : hashMessage(raw);
     const scopedDigest = computePqEip1271Message(session.activeGuardian, session.authEpoch, digest);
 
     let res: { signature: Hex; byteLength: number; elapsedMs: number };
@@ -2384,7 +2763,7 @@ async function handleSignEip1271Submit() {
         chainId: cfg.id,
         vaultAddress: session.vaultAddress,
         guardian: session.activeGuardian,
-        authEpoch: Number(session.authEpoch),
+        authEpoch: session.authEpoch.toString(),
         digest,
         summary: `EIP-1271 signature (${raw.slice(0, 64)})`,
         ...(session.multisig
@@ -2424,12 +2803,13 @@ async function handleSignEip1271Submit() {
       });
     }
 
+    assertCurrent(gen);
     let finalSig: Hex = res.signature;
     let totalBytes = res.byteLength;
     if (session.activeGuardian !== ZERO_ADDRESS) {
       showOverlay(
-        '2-of-2 Hardware Guardian EIP-712 Cosignature',
-        `Confirm EIP-712 HybridEip1271 on your hardware wallet (${session.activeGuardian.slice(0, 10)}...)...`,
+        '2-of-2 Guardian EIP-712 Cosignature',
+        `Confirm EIP-712 HybridEip1271 on your wallet (${session.activeGuardian.slice(0, 10)}...)...`,
       );
       const td = buildHybridEip1271TypedData({
         chainId: cfg.id,
@@ -2442,6 +2822,7 @@ async function handleSignEip1271Submit() {
       totalBytes = res.byteLength + 65;
     }
 
+    assertCurrent(gen);
     let verifySummary = `Signed (${totalBytes.toLocaleString()} B in ${res.elapsedMs}ms · authEpoch ${session.authEpoch}). Counterfactual vault — deploys on first UserOp.`;
     let verifyClass = 'alert alert-info';
     if (isDeployedNow) {
@@ -2456,11 +2837,17 @@ async function handleSignEip1271Submit() {
         verifySummary = `On-chain isValidSignature VERIFIED (0x1626ba7e · ${totalBytes.toLocaleString()} B · ${res.elapsedMs}ms · authEpoch ${session.authEpoch}).`;
         verifyClass = 'alert alert-success';
       } else {
-        verifySummary = `Warning: on-chain isValidSignature returned ${magic} (expected 0x1626ba7e).`;
-        verifyClass = 'alert alert-error';
+        throw new Error('On-chain EIP-1271 verification failed. Check the current signer configuration.');
       }
+    } else if (session.watchOnly) {
+      const valid = await client.readContract({
+        address: session.activeValidator, abi: OFFLINE_VALIDATOR_ABI, functionName: 'verifyEip1271',
+        args: [session.idCom, session.vaultAddress, scopedDigest, BigInt(cfg.id), res.signature],
+      });
+      if (!valid) throw new Error('The offline signature does not match this digest.');
     }
-
+    assertCurrent(gen);
+    if ($<HTMLTextAreaElement>('eip1271-input').value !== raw || $<HTMLSelectElement>('eip1271-mode').value !== mode) throw new Error('Message changed. Sign again.');
     hideOverlay();
     const statusEl = $('eip1271-verify-status');
     statusEl.className = verifyClass;
@@ -2469,11 +2856,14 @@ async function handleSignEip1271Submit() {
     $<HTMLTextAreaElement>('eip1271-sig-out').value = finalSig;
     $('eip1271-result-wrap').style.display = 'block';
   } catch (err) {
+    if (gen !== sessionGeneration) return;
     hideOverlay();
     const d = document.createElement('div');
     d.className = 'alert alert-error';
     d.textContent = err instanceof Error ? err.message : String(err);
     errEl.appendChild(d);
+  } finally {
+    signing = false;
   }
 }
 
@@ -2500,6 +2890,7 @@ async function handleInvalidateSignatures() {
     );
     await refreshVaultState();
   } catch (err) {
+    if (err instanceof SessionChangedError) return;
     hideOverlay();
     showToast('error', err instanceof Error ? err.message : String(err));
   }
@@ -2525,11 +2916,12 @@ async function handleRotateClick() {
       hideOverlay();
       showToast(
         'success',
-        'Identity rotation confirmed! Lock and re-import using your NEW 24-word recovery phrase.',
+        'Rotation confirmed. Lock and import the original address with your new credentials on this network.',
         res.txHash ? { href: `${getActiveChain().explorerUrl}/tx/${res.txHash}`, label: 'View Tx ↗' } : undefined,
       );
       await refreshVaultState();
     } catch (err) {
+      if (err instanceof SessionChangedError) return;
       hideOverlay();
       showToast('error', err instanceof Error ? err.message : String(err));
     }
@@ -2544,8 +2936,16 @@ async function handleRotateClick() {
   $<HTMLTextAreaElement>('rotate-mnemonic-input').value = '';
   $<HTMLInputElement>('chk-rotate-saved').checked = false;
   $('btn-rotate-copy').style.display = 'none';
+  $('rotate-backup').textContent = getActiveChain().name + ' · ' + session.vaultAddress;
+  $('rotate-online').hidden = session.watchOnly;
+  $('rotate-offline').hidden = !session.watchOnly;
+  $('rotate-threshold-wrap').hidden = !session.multisig;
+  $<HTMLInputElement>('rotate-threshold').value = String(session.multisig?.threshold ?? 1);
+  $<HTMLTextAreaElement>('rotate-commitments').value = '';
+  $('rotate-commitments-label').textContent = session.multisig
+    ? 'New public signer commitments (one per line)' : 'New public SPHINCS commitment';
   $('rotate-modal-error').textContent = '';
-  $('modal-rotate').classList.add('active');
+  toggleDialog('modal-rotate', true);
 }
 
 async function handleCancelRotation() {
@@ -2569,6 +2969,7 @@ async function handleCancelRotation() {
     );
     await refreshVaultState();
   } catch (err) {
+    if (err instanceof SessionChangedError) return;
     hideOverlay();
     showToast('error', err instanceof Error ? err.message : String(err));
   }
@@ -2599,6 +3000,7 @@ async function handleUpgradeClick() {
       );
       await refreshVaultState();
     } catch (err) {
+      if (err instanceof SessionChangedError) return;
       hideOverlay();
       showToast('error', err instanceof Error ? err.message : String(err));
     }
@@ -2612,9 +3014,11 @@ async function handleUpgradeClick() {
 
   const preset = $<HTMLSelectElement>('upgrade-preset');
   preset.value = session.scheme === 'sphincs-c7' ? 'stark-v2' : 'sphincs-c7';
+  $<HTMLInputElement>('upgrade-custom-addr').value = '';
+  $<HTMLInputElement>('upgrade-custom-com').value = '';
   updateUpgradeModalFields();
   $('upgrade-modal-error').textContent = '';
-  $('modal-upgrade').classList.add('active');
+  toggleDialog('modal-upgrade', true);
 }
 
 async function handleCancelUpgrade() {
@@ -2638,6 +3042,7 @@ async function handleCancelUpgrade() {
     );
     await refreshVaultState();
   } catch (err) {
+    if (err instanceof SessionChangedError) return;
     hideOverlay();
     showToast('error', err instanceof Error ? err.message : String(err));
   }
@@ -2646,9 +3051,11 @@ async function handleCancelUpgrade() {
 function updateUpgradeModalFields() {
   const mode = $<HTMLSelectElement>('upgrade-preset').value;
   const isCustom = mode === 'custom';
+  const manual = isCustom || mode === 'pq-multisig' || session?.watchOnly === true;
+  $('upgrade-manual-note').hidden = !manual;
   $('upgrade-custom-addr-wrap').style.display = isCustom ? 'block' : 'none';
-  $('upgrade-custom-com-wrap').style.display = isCustom ? 'block' : 'none';
-  $('upgrade-auto-note').style.display = isCustom ? 'none' : 'block';
+  $('upgrade-custom-com-wrap').style.display = manual ? 'block' : 'none';
+  $('upgrade-auto-note').style.display = manual ? 'none' : 'block';
 }
 
 function updateGuardianModalFields() {
@@ -2676,11 +3083,12 @@ async function handleGuardianClick() {
       hideOverlay();
       showToast(
         'success',
-        '2-of-2 Hardware Guardian update confirmed on-chain!',
+        '2-of-2 Guardian update confirmed on-chain!',
         res.txHash ? { href: `${getActiveChain().explorerUrl}/tx/${res.txHash}`, label: 'View Tx ↗' } : undefined,
       );
       await refreshVaultState();
     } catch (err) {
+      if (err instanceof SessionChangedError) return;
       hideOverlay();
       showToast('error', err instanceof Error ? err.message : String(err));
     }
@@ -2690,12 +3098,13 @@ async function handleGuardianClick() {
     showToast('warn', `Guardian update timelock still active (${formatCountdown(session.guardianUpdateUnlocksAt)}).`);
     return;
   }
+  $('guardian-backup').textContent = getActiveChain().name + ' · ' + session.vaultAddress;
   $<HTMLSelectElement>('guardian-action-select').value =
     session.activeGuardian !== ZERO_ADDRESS ? 'sunset' : 'set';
   $<HTMLInputElement>('guardian-new-addr').value = '';
   $('guardian-modal-error').textContent = '';
   updateGuardianModalFields();
-  $('modal-guardian').classList.add('active');
+  toggleDialog('modal-guardian', true);
 }
 
 async function handleCancelGuardian() {
@@ -2719,6 +3128,7 @@ async function handleCancelGuardian() {
     );
     await refreshVaultState();
   } catch (err) {
+    if (err instanceof SessionChangedError) return;
     hideOverlay();
     showToast('error', err instanceof Error ? err.message : String(err));
   }
@@ -2727,35 +3137,163 @@ async function handleCancelGuardian() {
 // ── Event Wiring ───────────────────────────────────────────
 
 function copyText(text: string, btn: HTMLElement) {
+  if (!navigator.clipboard) return showToast('error', 'Clipboard unavailable. Copy manually.');
   navigator.clipboard.writeText(text).then(() => {
     const orig = btn.textContent;
     btn.textContent = 'Copied!';
     window.setTimeout(() => {
       btn.textContent = orig;
     }, 1500);
-  });
+  }).catch(() => showToast('error', 'Could not copy. Select and copy manually.'));
 }
 
 function copySensitiveText(text: string, btn: HTMLElement) {
+  if (!navigator.clipboard) return showToast('error', 'Clipboard unavailable. Copy manually.');
   navigator.clipboard.writeText(text).then(() => {
     const orig = btn.textContent;
-    btn.textContent = 'Copied (clears 45s)';
+    btn.textContent = 'Copied. Clear clipboard after use.';
     window.setTimeout(() => {
       btn.textContent = orig;
     }, 2500);
     if (clipboardClearTimer) window.clearTimeout(clipboardClearTimer);
-    clipboardClearTimer = window.setTimeout(() => {
-      navigator.clipboard.writeText('').catch(() => {});
+    const gen = sessionGeneration;
+    clipboardClearTimer = window.setTimeout(async () => {
       clipboardClearTimer = null;
+      // Never trigger a delayed permission prompt or clear a later copy.
+      try {
+        const permission = await navigator.permissions.query({ name: 'clipboard-read' as PermissionName });
+        if (permission.state === 'granted' && gen === sessionGeneration && document.hasFocus() &&
+            await navigator.clipboard.readText() === text && gen === sessionGeneration) {
+          await navigator.clipboard.writeText('');
+        }
+      } catch { /* Clipboard cleanup is best effort only. */ }
     }, CLIPBOARD_CLEAR_MS);
+  }).catch(() => showToast('error', 'Could not copy. Write the words down offline.'));
+}
+
+function clearLookup() {
+  $<HTMLInputElement>('lookup-hash').value = '';
+  $('lookup-status').textContent = '';
+  $<HTMLTextAreaElement>('support-json').value = '';
+  ++lookupRevision;
+  $<HTMLButtonElement>('lookup-operation').disabled = false;
+}
+
+let lookupRevision = 0;
+function wirePreview() {
+  const verify = $<HTMLButtonElement>('trial-verify');
+  verify.addEventListener('click', async () => {
+    verify.disabled = true;
+    $('trial-result').textContent = 'Checking the public vector locally…';
+    try {
+      $('trial-result').textContent = await verifyExample(data => callWorker('verifySphincsUserOp', data));
+    } catch {
+      $('trial-result').textContent = 'Unable to verify the example. Check worker and WebAssembly support, reload the preview and retry.';
+    } finally {
+      verify.disabled = false;
+    }
+  });
+  $('trial-scenario').addEventListener('change', () => { $('trial-receipt').textContent = ''; });
+  $('trial-check').addEventListener('click', async () => {
+    $('trial-receipt').textContent = await receiptExample($<HTMLSelectElement>('trial-scenario').value);
+  });
+  $('open-support').addEventListener('click', () => {
+    $<HTMLDetailsElement>('support').open = true;
+    $('custom-rpc-input').focus();
+  });
+  $('disable-paymaster').addEventListener('change', () => {
+    $<HTMLInputElement>('custom-paymaster-input').disabled = $<HTMLInputElement>('disable-paymaster').checked;
+  });
+  $('check-network').addEventListener('click', async () => {
+    if (signing) return showToast('warn', 'Wait for the current authorization to finish.');
+    if (session) await refreshVaultState();
+    else await runChainReadinessCheck();
+  });
+  const lookup = $<HTMLButtonElement>('lookup-operation');
+  const field = $<HTMLInputElement>('lookup-hash');
+  const status = $('lookup-status');
+  field.addEventListener('input', () => {
+    ++lookupRevision;
+    lookup.disabled = false;
+    status.textContent = '';
+  });
+  lookup.addEventListener('click', async () => {
+    if (needsEndpointReview()) {
+      status.textContent = endpointWarning;
+      return;
+    }
+    const hash = field.value.trim();
+    if (!/^0x[0-9a-f]{64}$/i.test(hash)) {
+      status.textContent = 'Enter a 32-byte UserOp hash beginning with 0x.';
+      return;
+    }
+    const revision = ++lookupRevision;
+    lookup.disabled = true;
+    status.textContent = 'Checking the saved bundler for ' + getActiveChain().name + '…';
+    try {
+      const result = await confirmOperation(hash as Hex, () => bundlerRpc('eth_getUserOperationReceipt', [hash]),
+        1, undefined, undefined, { entryPoint: ENTRY_POINT_V07 });
+      if (revision === lookupRevision) status.textContent = 'Bundler reports success. Bundle transaction ' + result.txHash + '. Check vault state before retrying.';
+    } catch (e) {
+      if (revision === lookupRevision) status.textContent = e instanceof RevertedOperation || e instanceof PendingOperation
+        ? e.message : 'Could not confirm. Check the selected network and bundler before retrying.';
+    } finally {
+      if (revision === lookupRevision) lookup.disabled = false;
+    }
+  });
+  $('support-summary').addEventListener('click', () => {
+    const area = $<HTMLTextAreaElement>('support-json');
+    area.value = JSON.stringify(diagnostics(activeReadiness, {
+      settingsBlocked: needsEndpointReview(), custom: isUsingCustomRpc(), fallback: selectedRead?.index !== undefined && selectedRead.index > 0,
+      customBundler: Boolean(endpoints[activeChainSlug]?.bundler), paymaster: Boolean(getPaymasterUrl()),
+      accountError: Boolean(session?.stateError), simulation: localNodeConfirmed && localEndpointsOnly(),
+      pending: Boolean(session && pendingOps.has(pendingStorageKey(activeChainSlug, session.vaultAddress))),
+      release: PUBLIC_LIVE_RELEASE_ENABLED,
+    }), null, 2);
+    area.focus();
+    area.select();
   });
 }
 
 function wireEvents() {
+  $('btn-check-later').addEventListener('click', () => receiptPoll?.abort());
+  const cancelButtons: Record<string, string> = {
+    'modal-rotate': 'btn-rotate-cancel-modal', 'modal-upgrade': 'btn-upgrade-cancel-modal',
+    'modal-guardian': 'btn-guardian-cancel-modal', 'modal-eip1271': 'btn-eip1271-close',
+    'modal-airgap': 'btn-airgap-cancel',
+  };
+  document.querySelectorAll('dialog').forEach(dialog => {
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      if (dialog.id === 'proof-overlay') receiptPoll?.abort();
+      if (cancelButtons[dialog.id]) $(cancelButtons[dialog.id]).click();
+    });
+  });
+  document.querySelectorAll('.scheme-grid').forEach(grid => {
+    const sync = () => grid.querySelectorAll('button').forEach(button =>
+      button.setAttribute('aria-pressed', String(button.classList.contains('selected'))));
+    grid.addEventListener('click', sync);
+    sync();
+  });
   const chainSel = $<HTMLSelectElement>('chain-select');
   chainSel.value = activeChainSlug;
   chainSel.addEventListener('change', async () => {
+    if (signing) { chainSel.value = activeChainSlug; return; }
+    ++sessionGeneration;
+    ++estimateGeneration;
+    assetBalances = [];
+    lastFeeEstimate = null;
+    if (session) {
+      session.stateError = 'Checking vault on the selected network…';
+      session.scheme = activeScheme(session.initialValidator);
+      session.activeValidator = session.initialValidator;
+      session.idCom = session.initialIdCom;
+      session.activeGuardian = session.initialGuardian;
+      session.deployed = false;
+    }
     activeChainSlug = chainSel.value as ChainConfig['slug'];
+    clearLookup();
+    restorePendingOp();
     try {
       localStorage.setItem(CHAIN_STORAGE_KEY, activeChainSlug);
     } catch {
@@ -2802,7 +3340,7 @@ function wireEvents() {
       try {
         const addr = await connectEip1193Guardian();
         $<HTMLInputElement>(inputId).value = addr;
-        showToast('info', `Connected hardware guardian ${addr.slice(0, 10)}...${addr.slice(-6)}.`);
+        showToast('info', `Connected wallet account ${addr.slice(0, 10)}...${addr.slice(-6)}.`);
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : String(err));
       }
@@ -2886,7 +3424,7 @@ function wireEvents() {
     window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   });
   $('btn-airgap-cancel').addEventListener('click', () => {
-    $('modal-airgap').classList.remove('active');
+    toggleDialog('modal-airgap', false);
     if (airgapPending) {
       airgapPending.reject(new Error('Air-gapped signing cancelled.'));
       airgapPending = null;
@@ -2912,10 +3450,11 @@ function wireEvents() {
         }
         sigHex = cleaned as Hex;
       }
-      await airgapPending.validate(sigHex);
       const pending = airgapPending;
+      await pending.validate(sigHex);
+      if (pending !== airgapPending) return;
       airgapPending = null;
-      $('modal-airgap').classList.remove('active');
+      toggleDialog('modal-airgap', false);
       pending.resolve(sigHex);
     } catch (err) {
       const d = document.createElement('div');
@@ -2967,7 +3506,7 @@ function wireEvents() {
     if (selectedCustodyMode === 'hybrid-2of2') {
       const raw = $<HTMLInputElement>('onboard-guardian-input').value.trim();
       if (!isAddress(raw) || raw.toLowerCase() === ZERO_ADDRESS) {
-        showToast('error', 'Enter or connect a valid non-zero 2-of-2 hardware guardian address first.');
+        showToast('error', 'Enter or connect a valid non-zero 2-of-2 guardian address first.');
         showScreen('onboard');
         return;
       }
@@ -2977,7 +3516,7 @@ function wireEvents() {
     pendingCreateMnemonic = null;
     $('mnemonic-display').textContent = '';
     try {
-      await unlockWithMnemonic(phrase, selectedScheme, guardianAddr);
+      await unlockWithMnemonic(phrase, selectedScheme, guardianAddr, undefined, true);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : String(err));
       showScreen('onboard');
@@ -3010,7 +3549,8 @@ function wireEvents() {
       guardianAddr = getAddress(guardRaw);
     }
     try {
-      await unlockWithMnemonic(phrase, scheme, guardianAddr);
+      await unlockWithMnemonic(phrase, scheme, guardianAddr,
+        recoveryAddress($<HTMLInputElement>('import-address').value));
       $<HTMLTextAreaElement>('import-mnemonic').value = '';
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : String(err));
@@ -3073,22 +3613,28 @@ function wireEvents() {
     const asset = getSelectedSendAsset();
     if (!asset) return;
     let maxWei = asset.balance;
-    if (!asset.tokenAddress) {
+    if (!asset.tokenAddress && !lastFeeEstimate?.paymaster) {
       const reserve = lastFeeEstimate ? (lastFeeEstimate.totalEstimatedEthWei * 12n) / 10n : 200_000_000_000_000n;
       maxWei = asset.balance > reserve ? asset.balance - reserve : 0n;
     }
-    $<HTMLInputElement>('send-amount').value = formatTrimmed(maxWei, asset.decimals, Math.min(asset.decimals, 8));
+    $<HTMLInputElement>('send-amount').value = formatUnits(maxWei, asset.decimals);
     updateSendUsdPreview();
     scheduleFeeEstimate();
   });
+
+  for (const id of ['send-asset', 'send-to', 'send-amount', 'exec-target', 'exec-data', 'exec-value', 'batch-json-input']) {
+    $(id).addEventListener('input', () => { $('send-inline-error').textContent = ''; });
+  }
 
   $('btn-authorize').addEventListener('click', () => void handleSendSubmit());
 
   $('btn-pause').addEventListener('click', () => void handlePauseToggle());
   $('btn-sign-eip1271').addEventListener('click', () => void handleSignEip1271Click());
   $('btn-eip1271-close').addEventListener('click', () => {
-    $('modal-eip1271').classList.remove('active');
+    toggleDialog('modal-eip1271', false);
   });
+  $('eip1271-input').addEventListener('input', clearSignatureResult);
+  $('eip1271-mode').addEventListener('change', clearSignatureResult);
   $('btn-eip1271-submit').addEventListener('click', () => void handleSignEip1271Submit());
   $('btn-eip1271-copy').addEventListener('click', (e) => {
     const sig = $<HTMLTextAreaElement>('eip1271-sig-out').value.trim();
@@ -3103,7 +3649,7 @@ function wireEvents() {
   $('btn-cancel-guardian').addEventListener('click', () => void handleCancelGuardian());
   $('guardian-action-select').addEventListener('change', updateGuardianModalFields);
   $('btn-guardian-cancel-modal').addEventListener('click', () => {
-    $('modal-guardian').classList.remove('active');
+    toggleDialog('modal-guardian', false);
   });
   $('btn-guardian-submit').addEventListener('click', async () => {
     if (!session) return;
@@ -3121,7 +3667,7 @@ function wireEvents() {
       if (!isAddress(raw) || raw.toLowerCase() === ZERO_ADDRESS) {
         const d = document.createElement('div');
         d.className = 'alert alert-error';
-        d.textContent = 'Enter or connect a valid non-zero hardware guardian address.';
+        d.textContent = 'Enter or connect a valid non-zero guardian address.';
         errEl.appendChild(d);
         return;
       }
@@ -3141,10 +3687,21 @@ function wireEvents() {
       errEl.appendChild(d);
       return;
     }
+    const gen = sessionGeneration;
     if (targetGuardian !== ZERO_ADDRESS) {
+      const submit = $<HTMLButtonElement>('btn-guardian-submit');
+      if (submit.disabled) return;
+      submit.disabled = true;
+      errEl.textContent = 'Checking the proposed guardian…';
       try {
         const gCode = await getPublicClient().getCode({ address: targetGuardian });
-        if (gCode && gCode !== '0x' && !gCode.toLowerCase().startsWith('0xef0100')) {
+        if (gen !== sessionGeneration || !$<HTMLDialogElement>('modal-guardian').open) return;
+        errEl.textContent = '';
+        if (getAddress($<HTMLInputElement>('guardian-new-addr').value.trim()) !== targetGuardian ||
+            $<HTMLSelectElement>('guardian-action-select').value !== action) {
+          throw new Error('Guardian selection changed.');
+        }
+        if (gCode && gCode !== '0x' && !/^0xef0100[0-9a-f]{40}$/i.test(gCode)) {
           const d = document.createElement('div');
           d.className = 'alert alert-error';
           d.textContent =
@@ -3154,11 +3711,14 @@ function wireEvents() {
           return;
         }
       } catch {
-        // non-fatal RPC lookup error
+        if (gen === sessionGeneration) errEl.textContent = 'Could not confirm the proposed guardian. Check the address and RPC, then retry.';
+        return;
+      } finally {
+        submit.disabled = false;
       }
     }
     try {
-      $('modal-guardian').classList.remove('active');
+      toggleDialog('modal-guardian', false);
       const callData = encodeFunctionData({
         abi: ACCOUNT_V2_ABI,
         functionName: 'proposeGuardianUpdate',
@@ -3174,17 +3734,22 @@ function wireEvents() {
         'success',
         targetGuardian === ZERO_ADDRESS
           ? 'Quantum Sunset proposed! Confirm in 48 hours to disable ECDSA and return to Pure PQ.'
-          : '2-of-2 Hardware Guardian update proposed! 48-hour timelock started.',
+          : '2-of-2 Guardian update proposed! 48-hour timelock started.',
         res.txHash ? { href: `${getActiveChain().explorerUrl}/tx/${res.txHash}`, label: 'View Tx ↗' } : undefined,
       );
       await refreshVaultState();
     } catch (err) {
+      if (err instanceof SessionChangedError) return;
       hideOverlay();
       showToast('error', err instanceof Error ? err.message : String(err));
     }
   });
 
+  for (const id of ['rotate-mnemonic-input', 'rotate-commitments', 'rotate-threshold']) {
+    $(id).addEventListener('input', () => { $<HTMLInputElement>('chk-rotate-saved').checked = false; });
+  }
   $('btn-rotate-gen').addEventListener('click', () => {
+    $<HTMLInputElement>('chk-rotate-saved').checked = false;
     const fresh = generateMnemonic(wordlist, 256);
     $<HTMLTextAreaElement>('rotate-mnemonic-input').value = fresh;
     $('btn-rotate-copy').style.display = 'inline-flex';
@@ -3195,7 +3760,7 @@ function wireEvents() {
   });
   $('btn-rotate-cancel-modal').addEventListener('click', () => {
     $<HTMLTextAreaElement>('rotate-mnemonic-input').value = '';
-    $('modal-rotate').classList.remove('active');
+    toggleDialog('modal-rotate', false);
   });
   $('btn-rotate-submit').addEventListener('click', async () => {
     if (!session) return;
@@ -3210,24 +3775,32 @@ function wireEvents() {
     if (!$<HTMLInputElement>('chk-rotate-saved').checked) {
       const d = document.createElement('div');
       d.className = 'alert alert-error';
-      d.textContent = 'Confirm you have backed up the NEW recovery phrase before proposing rotation.';
+      d.textContent = 'Back up the new credentials and original vault address before proposing rotation.';
       errEl.appendChild(d);
       return;
     }
-    if (!validateMnemonic(phrase, wordlist)) {
+    if (!session.watchOnly && !validateMnemonic(phrase, wordlist)) {
       const d = document.createElement('div');
       d.className = 'alert alert-error';
-      d.textContent = 'Invalid BIP-39 24-word recovery phrase.';
+      d.textContent = 'Invalid English BIP-39 phrase. Check the words, order and checksum.';
       errEl.appendChild(d);
       return;
     }
     try {
-      $('modal-rotate').classList.remove('active');
-      showOverlay('Deriving New Commitment', 'Computing new post-quantum commitment inside Web Worker...');
-      const { commitment } = await callWorker<{ commitment: Hex }>('deriveNewCommitment', {
-        mnemonic: phrase,
-        scheme: session.scheme,
-      });
+      let commitment: Hex;
+      const gen = sessionGeneration;
+      if (session.watchOnly) {
+        commitment = rotationCommitment(session.scheme, $<HTMLTextAreaElement>('rotate-commitments').value,
+          Number($<HTMLInputElement>('rotate-threshold').value));
+      } else {
+        showOverlay('Deriving New Commitment', 'Computing the new identity inside the Web Worker…');
+        ({ commitment } = await callWorker<{ commitment: Hex }>('deriveNewCommitment', {
+          mnemonic: phrase, scheme: session.scheme,
+        }));
+        assertCurrent(gen);
+      }
+      if (commitment.toLowerCase() === session.idCom.toLowerCase()) throw new Error('Choose a new identity.');
+      toggleDialog('modal-rotate', false);
       $<HTMLTextAreaElement>('rotate-mnemonic-input').value = '';
 
       const callData = encodeFunctionData({
@@ -3244,14 +3817,21 @@ function wireEvents() {
       );
       await refreshVaultState();
     } catch (err) {
+      if (err instanceof SessionChangedError) return;
       hideOverlay();
-      showToast('error', err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if ($('modal-rotate').classList.contains('active')) {
+        const d = document.createElement('div');
+        d.className = 'alert alert-error';
+        d.textContent = message;
+        errEl.replaceChildren(d);
+      } else showToast('error', message);
     }
   });
 
   $('upgrade-preset').addEventListener('change', updateUpgradeModalFields);
   $('btn-upgrade-cancel-modal').addEventListener('click', () => {
-    $('modal-upgrade').classList.remove('active');
+    toggleDialog('modal-upgrade', false);
   });
   $('btn-upgrade-submit').addEventListener('click', async () => {
     if (!session) return;
@@ -3263,18 +3843,23 @@ function wireEvents() {
     const errEl = $('upgrade-modal-error');
     errEl.textContent = '';
     const mode = $<HTMLSelectElement>('upgrade-preset').value;
+    const gen = sessionGeneration;
 
     try {
       let targetValidator: Address;
       let targetCom: Hex;
 
-      if (mode === 'custom') {
-        const addrRaw = $<HTMLInputElement>('upgrade-custom-addr').value.trim();
+      if (mode === 'custom' || mode === 'pq-multisig' || session.watchOnly) {
+        const addrRaw = mode === 'custom' ? $<HTMLInputElement>('upgrade-custom-addr').value.trim()
+          : validatorForScheme(mode as Scheme);
         const comRaw = $<HTMLInputElement>('upgrade-custom-com').value.trim();
         if (!isAddress(addrRaw)) throw new Error('Enter a valid IPqValidator contract address.');
         if (!/^0x[0-9a-fA-F]{64}$/.test(comRaw)) throw new Error('Commitment must be a 32-byte 0x-prefixed hex value.');
         targetValidator = getAddress(addrRaw);
         targetCom = comRaw as Hex;
+        if (targetValidator === V2_CONTRACTS.sphincsC7Validator && !isValidSphincsCommitment(targetCom)) {
+          throw new Error('Invalid SPHINCS commitment.');
+        }
       } else if (mode === 'sphincs-c7') {
         targetValidator = V2_CONTRACTS.sphincsC7Validator;
         targetCom = session.sphincsCom;
@@ -3283,12 +3868,27 @@ function wireEvents() {
         if (!session.starkCom) {
           showOverlay('Deriving STARK v2 Commitment', 'Computing Poseidon2 commitment inside Web Worker...');
           const res = await callWorker<{ starkCom: Hex }>('computeStarkCommitment');
+          assertCurrent(gen);
           session.starkCom = res.starkCom;
         }
         targetCom = session.starkCom;
       }
 
-      $('modal-upgrade').classList.remove('active');
+      if ([ZERO_ADDRESS, session.vaultAddress, ENTRY_POINT_V07].includes(targetValidator)) {
+        throw new Error('Choose a compatible validator contract, distinct from the vault and EntryPoint.');
+      }
+      const known = (['sphincs-c7', 'stark-v2', 'pq-multisig'] as const)
+        .find(scheme => validatorForScheme(scheme) === targetValidator);
+      if (known && !activeReadiness.schemeVerified[known]) {
+        throw new Error('This validator has not been verified on the selected network.');
+      }
+      const valid = await getPublicClient().readContract({
+        address: targetValidator, abi: OFFLINE_VALIDATOR_ABI, functionName: 'isValidCommitment', args: [targetCom],
+      });
+      assertCurrent(gen);
+      if (!$('modal-upgrade').classList.contains('active')) return;
+      if (!valid) throw new Error('Target validator does not accept this commitment.');
+      toggleDialog('modal-upgrade', false);
       const callData = encodeFunctionData({
         abi: ACCOUNT_V2_ABI,
         functionName: 'proposeValidatorUpgrade',
@@ -3303,12 +3903,21 @@ function wireEvents() {
       );
       await refreshVaultState();
     } catch (err) {
+      if (err instanceof SessionChangedError) return;
       hideOverlay();
-      showToast('error', err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if ($('modal-upgrade').classList.contains('active')) {
+        const d = document.createElement('div');
+        d.className = 'alert alert-error';
+        d.textContent = message;
+        errEl.replaceChildren(d);
+      } else showToast('error', message);
     }
   });
 
   $('btn-save-rpc').addEventListener('click', async () => {
+    if (signing) return showToast('warn', 'Finish the current authorization before changing endpoints.');
+    const disablePaymaster = $<HTMLInputElement>('disable-paymaster').checked;
     const rawRpc = $<HTMLInputElement>('custom-rpc-input').value.trim();
     const rawBundler = $<HTMLInputElement>('custom-bundler-input').value.trim();
     const rawPaymaster = $<HTMLInputElement>('custom-paymaster-input').value.trim();
@@ -3318,7 +3927,7 @@ function wireEvents() {
     try {
       rpc = validateEndpointUrl(rawRpc);
       bundler = validateEndpointUrl(rawBundler);
-      paymaster = validateEndpointUrl(rawPaymaster);
+      paymaster = disablePaymaster ? '' : validateEndpointUrl(rawPaymaster);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : String(err));
       return;
@@ -3327,30 +3936,49 @@ function wireEvents() {
     all[activeChainSlug] = {
       ...(rpc ? { rpc } : {}),
       ...(bundler ? { bundler } : {}),
-      ...(paymaster ? { paymaster } : {}),
+      ...(disablePaymaster ? { disablePaymaster } : paymaster ? { paymaster } : {}),
     };
     try {
       localStorage.setItem(ENDPOINTS_STORAGE_KEY, JSON.stringify(all));
     } catch {
-      // ignore
+      showToast('error', 'Browser storage unavailable. Endpoints were not changed.');
+      return;
     }
+    endpoints = all;
+    clearLookup();
+    usdPrices = {};
+    ++sessionGeneration;
+    restorePendingOp();
+    ++estimateGeneration;
+    lastFeeEstimate = null;
+    endpointFormChain = undefined;
     showToast('info', `Updated endpoints for ${getActiveChain().name}. Re-verifying contract bytecode...`);
     if (session) await refreshVaultState();
     else await runChainReadinessCheck();
   });
 
   $('btn-reset-rpc').addEventListener('click', async () => {
+    if (signing) return showToast('warn', 'Finish the current authorization before changing endpoints.');
     const all = getAllEndpointOverrides();
     delete all[activeChainSlug];
     try {
       localStorage.setItem(ENDPOINTS_STORAGE_KEY, JSON.stringify(all));
     } catch {
-      // ignore
+      showToast('error', 'Browser storage unavailable. Endpoints were not changed.');
+      return;
     }
+    endpoints = all;
+    clearLookup();
+    usdPrices = {};
+    ++sessionGeneration;
+    restorePendingOp();
+    ++estimateGeneration;
+    lastFeeEstimate = null;
+    endpointFormChain = undefined;
     $<HTMLInputElement>('custom-rpc-input').value = '';
     $<HTMLInputElement>('custom-bundler-input').value = '';
     $<HTMLInputElement>('custom-paymaster-input').value = '';
-    showToast('info', `Reset ${getActiveChain().name} to default public RPC & Pimlico bundler.`);
+    showToast('info', `Reset ${getActiveChain().name} to configured defaults.`);
     if (session) await refreshVaultState();
     else await runChainReadinessCheck();
   });
@@ -3373,6 +4001,6 @@ function wireEvents() {
 // ── Boot ───────────────────────────────────────────────────
 
 wireEvents();
+wirePreview();
 applyReadinessToUi();
-void runChainReadinessCheck();
 void callWorker('warmup').catch(() => {});

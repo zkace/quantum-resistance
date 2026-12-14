@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>ZK-ACE v2 — Formal Verification Certificate (Lean 4 + Halmos Z3)</title>
-<meta name="description" content="Mechanically verified formal proof certificate for ZK-ACE v2: 42 Lean 4 theorems (0 sorry, 0 custom axioms), 25-check Source-to-Model Sync Gate, and 20 Halmos 0.3.3 Z3 symbolic EVM bytecode proofs directly on Cancun Solc 0.8.28 bytecode.">
+<title>ZK-ACE v2 — Formal Verification Report (Lean 4 + Halmos Z3)</title>
+<meta name="description" content="ZK-ACE preview verification report with 56 Lean model theorems, 37 selected source checks and 25 Halmos tests with Z3. Includes assumptions and offline reproduction steps.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -43,12 +43,17 @@ li{margin:6px 0;color:var(--text2)}
 blockquote{border-left:3px solid var(--amber);padding:12px 16px;margin:16px 0 24px;background:var(--surface);border-radius:0 8px 8px 0;color:var(--text2)}
 blockquote.tcb{border-left-color:var(--cyan)}
 @media(max-width:740px){.kpi-grid{grid-template-columns:1fr 1fr}body{padding:20px 16px 64px}h1{font-size:1.72rem}h2{font-size:1.3rem}table{font-size:0.76rem}th,td{padding:6px 8px}}
+.topnav,.topnav>div{display:flex;flex-wrap:wrap;gap:.75rem;min-width:0}
+body{overflow-wrap:anywhere}
+table,pre{overflow-wrap:normal}
+:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
 </style>
 </head>
 <body>
-<div class="topnav">
+<div class="topnav" role="navigation" aria-label="Site">
   <a href="/">&larr; Back to ZK-ACE v2</a>
   <div class="topnav-links">
+    <a href="/scanner.html">Quantum X-Ray</a>
     <a href="/faq.html">FAQ</a>
     <a href="/md.html">Technical Guide</a>
     <a href="https://vault.zkace.io">Vault Preview &nearr;</a>
@@ -56,7 +61,7 @@ blockquote.tcb{border-left-color:var(--cyan)}
 </div>
 
 <div class="badge">Mechanically Verified &middot; Lean 4.36.0 + Halmos 0.3.3 Z3</div>
-<h1>ZK-ACE v2 Formal Verification Certificate</h1>
+<h1>ZK-ACE v2 Formal Verification Report</h1>
 <p><strong>Two-layer mathematical &amp; compiled EVM bytecode verification for post-quantum modular smart accounts.</strong></p>
 
 <blockquote>
@@ -65,34 +70,32 @@ blockquote.tcb{border-left-color:var(--cyan)}
 
 <div class="kpi-grid">
   <div class="kpi">
-    <div class="kpi-val green">42 / 42</div><small>Internal report; 41 theorems in the public source release.</small>
-    <div class="kpi-lbl">Lean 4 Theorems Proven</div>
+    <div class="kpi-val green">56 / 56</div>
+    <div class="kpi-lbl">Public v2 Lean theorems</div>
   </div>
   <div class="kpi">
     <div class="kpi-val green">0 / 0</div>
     <div class="kpi-lbl">sorryAx / Custom Axioms</div>
   </div>
   <div class="kpi">
-    <div class="kpi-val">20 / 20</div>
+    <div class="kpi-val">25 / 25</div>
     <div class="kpi-lbl">Halmos Z3 Bytecode Proofs</div>
   </div>
   <div class="kpi">
-    <div class="kpi-val">3,515 LOC</div>
+    <div class="kpi-val">4,525 LOC</div>
     <div class="kpi-lbl">Lean 4 + Symbolic Spec</div>
   </div>
 </div>
 
 <h2>1. Two-Layer Verification Architecture</h2>
-<p>Single-layer proofs often leave a gap between an idealized mathematical specification and the actual EVM bytecode deployed on-chain. ZK-ACE v2 closes that gap by combining two orthogonal proof engines:</p>
-<ul>
-  <li><strong>Layer 1 — Lean 4 Interactive Theorem Prover (<code>leanprover/lean4:v4.36.0</code>, pure Lean 4 core, 2,830 LOC):</strong> Proves <strong>42 top-level theorems</strong> over unbounded inputs covering Yul-to-spec refinement &amp; pairwise-disjoint <code>H_msg</code> protocol domains of <code>SphincsC7Validator</code>, the full <code>ZkAceAccountV2</code> Pure-PQ / 2-of-2 EIP-712 Hybrid / <code>authEpoch</code> / self-brick state machine, <code>PqMultisigValidator</code> M-of-N threshold &amp; social recovery (strictly ascending distinct signers, zero duplicate replay, cross-vault isolation), and exact <code>F<sub>p</sub>[t]/(t<sup>2</sup> - t + 2)</code> Karatsuba/norm/Euler irreducibility &amp; anti-CRT soundness for <code>GoldilocksField</code> / <code>StarkVerifierV2</code>. Zero Mathlib, zero <code>sorry</code>, zero <code>native_decide</code>, zero custom axioms — backed by a <strong>25-check automated Source-to-Model Sync Gate</strong> (<code>formal/check-correspondence.py</code>).</li>
-  <li><strong>Layer 2 — Halmos 0.3.3 + Z3 4.12.6 SMT Symbolic EVM Execution (685 LOC):</strong> Runs directly on the <strong>exact Solc 0.8.28 Cancun deployment bytecode</strong> in <code>contracts/out/</code> (natively supporting <code>MCOPY</code>/<code>TSTORE</code>/<code>TLOAD</code>), proving <strong>20 symbolic bytecode invariants</strong> across <code>ZkAceAccountV2</code>, <code>ZkAceAccountFactoryV2</code>, <code>SphincsC7Validator</code>, <code>StarkVerifierV2</code>, <code>GoldilocksField</code>, and <code>PqMultisigValidator</code> (M-of-N duplicate-index / threshold / commitment / domain-separation proofs) in <code>10.92s</code> with zero timeouts.</li>
-</ul>
+<p>Lean checks manually written models. Hash functions and signature validity are abstract inputs. Natural-number counter arguments do not cover wraparound of the Solidity account’s unchecked uint64 epoch. Guard preimages are records. Equality of their fields does not prove uniqueness of a hash or correctness of packed encoding. Safe nonce recovery assumes increment before the hook.</p>
+<p>Halmos checks assertions in 25 compiled test functions under their assumptions, including mock validators, a simulated Safe and selected payload sizes. The 37 source checks compare selected literals and patterns. Neither layer establishes full Solidity-to-model equivalence, STARK soundness, compatibility with every Safe version, or the state of a live deployment.</p>
+<p>The 56 public v2 model statements below are checked against the kernel inventory. The six Lean files contain 3,543 lines including the audit list. The symbolic suite contains 982 lines.</p>
 
-<h2>2. Layer 1 — Lean 4 Theorem Inventory (42 Theorems)</h2>
+<h2>2. Layer 1 — Lean 4 Theorem Inventory (56 Theorems)</h2>
 
 <h3>2.1 <code>SphincsC7.lean</code> — Pure-Yul SPHINCS⁻ C7 Refinement &amp; Cross-Protocol Isolation (13 Theorems, 1,621 LOC)</h3>
-<div style="overflow-x:auto">
+<div role="region" tabindex="0" aria-label="C7 model" style="overflow-x:auto">
 <table>
   <thead><tr><th>#</th><th>Theorem</th><th>Verified Guarantee</th></tr></thead>
   <tbody>
@@ -114,11 +117,11 @@ blockquote.tcb{border-left-color:var(--cyan)}
 </div>
 
 <h3>2.2 <code>AccountV2.lean</code> — <code>ZkAceAccountV2</code> State Machine, <code>authEpoch</code> &amp; 2-of-2 Hybrid (10 Theorems, 438 LOC)</h3>
-<div style="overflow-x:auto">
+<div role="region" tabindex="0" aria-label="Account model" style="overflow-x:auto">
 <table>
   <thead><tr><th>#</th><th>Theorem</th><th>Verified Guarantee</th></tr></thead>
   <tbody>
-    <tr><td>14</td><td><code>hybrid_2of2_requires_both</code></td><td>When <code>guardian &ne; 0</code>, UserOp validation succeeds iff <strong>both</strong> PQ and hardware ECDSA signatures verify.</td></tr>
+    <tr><td>14</td><td><code>hybrid_2of2_requires_both</code></td><td>When <code>guardian &ne; 0</code>, UserOp validation succeeds iff <strong>both</strong> PQ and guardian ECDSA checks pass in the model.</td></tr>
     <tr><td>15</td><td><code>pure_pq_independent_of_ecdsa</code></td><td>When <code>guardian = 0</code>, UserOp validation depends solely on PQ; classical ECDSA has zero effect.</td></tr>
     <tr><td>16</td><td><code>failed_validation_preserves_state</code></td><td>Failed validation returns <code>SIG_VALIDATION_FAILED (1)</code> and leaves state, <code>zkNonce</code>, and <code>authEpoch</code> strictly unchanged.</td></tr>
     <tr><td>17</td><td><code>step_preserves_inv_and_monotone</code></td><td>Every step preserves <code>StateInv</code> (no self-bricking: <code>guardian &ne; selfAddr</code>, <code>validator &notin; {0, selfAddr, entryPoint}</code>) and monotonic <code>zkNonce</code>, <code>authEpoch</code>, and timestamp.</td></tr>
@@ -132,38 +135,65 @@ blockquote.tcb{border-left-color:var(--cyan)}
 </table>
 </div>
 
-<h3>2.3 <code>GoldilocksStarkV2.lean</code> — Exact <code>F<sub>p</sub>[t]/(t<sup>2</sup> - t + 2)</code> Extension &amp; Anti-CRT (14 Theorems, 477 LOC)</h3>
-<div style="overflow-x:auto">
+<h3>2.3 <code>GoldilocksStarkV2.lean</code> — Field arithmetic, extension and canonical encoding (21 Theorems, 446 LOC)</h3>
+<div role="region" tabindex="0" aria-label="Field arithmetic" style="overflow-x:auto">
 <table>
   <thead><tr><th>#</th><th>Theorem</th><th>Verified Guarantee</th></tr></thead>
   <tbody>
-    <tr><td>25</td><td><code>v2_canonical_eliminates_crt</code></td><td>Under v2's strict <code>&lt; P</code> check, equal residues mod <code>P</code> imply identical raw values and 8-byte encodings.</td></tr>
-    <tr><td>26</td><td><code>gSub_eq_addmod</code></td><td>Mathematical <code>gSub a b</code> equals <code>GoldilocksField.sol:24</code> (<code>addmod(a, P - b, P)</code>).</td></tr>
-    <tr><td>27</td><td><code>gMul_no_uint256_overflow</code></td><td>For all canonical <code>a, b &lt; P</code>, <code>a * b &lt; 2<sup>128</sup> &lt; 2<sup>256</sup></code> (zero EVM <code>uint256</code> overflow).</td></tr>
-    <tr><td>28</td><td><code>gSub_add_cancel</code></td><td>Additive cancellation: <code>gAdd (gSub a b) b = a</code> over all canonical <code>a, b &lt; P</code>.</td></tr>
-    <tr><td>29</td><td><code>gAdd_sub_cancel</code></td><td>Subtractive cancellation: <code>gSub (gAdd a b) b = a</code> over all canonical <code>a, b &lt; P</code>.</td></tr>
-    <tr><td>30</td><td><code>fp2Mul_canonical</code></td><td>Multiplication in Winterfell's <code>F<sub>p</sub>[t]/(t<sup>2</sup> - t + 2)</code> always yields canonical <code>&lt; P</code> limbs.</td></tr>
-    <tr><td>31</td><td><code>fp2Mul_comm</code></td><td><code>fp2Mul</code> is strictly commutative across all <code>F<sub>p</sub>[t]/(t<sup>2</sup> - t + 2)</code> elements.</td></tr>
-    <tr><td>32</td><td><code>fp2Mul_sol_karatsuba_exact</code></td><td><strong>Exact Karatsuba Equivalence:</strong> <code>GoldilocksField.sol:75-86</code> (<code>mulExt</code>) equals exact multiplication in <code>F<sub>p</sub>[t]/(t<sup>2</sup> - t + 2)</code>.</td></tr>
-    <tr><td>33</td><td><code>fp2Norm_exact</code></td><td><strong>Exact Frobenius Norm:</strong> <code>fp2Mul a (fp2Frob a) = &langle;fp2Norm a, 0&rangle;</code> matching <code>GoldilocksField.sol:116-135</code>.</td></tr>
-    <tr><td>34</td><td><code>fp2Norm_discriminant_identity</code></td><td>Proves <code>4 * N(a0 + a1&middot;t) &equiv; (2a0 + a1)<sup>2</sup> + 7a1<sup>2</sup> (mod P)</code>.</td></tr>
-    <tr><td>35</td><td><code>powMod_eq_natPow</code></td><td>Square-and-multiply loop matching <code>GoldilocksField.sol:34-44</code> equals <code>(base ^ exp) % m</code> for every 64-bit exponent.</td></tr>
-    <tr><td>36</td><td><code>fp2_irreducible_euler</code></td><td><strong>Euler Irreducibility Certificate:</strong> <code>(P-7)<sup>(P-1)/2</sup> &equiv; -1 (mod P)</code> — proving <code>t<sup>2</sup> - t + 2</code> is irreducible over <code>F<sub>P</sub></code> (<code>invExt</code> never hits zero norm).</td></tr>
-    <tr><td>37</td><td><code>v2_zk_blinding_exceeds_queries</code></td><td><code>BLINDING_ROWS (96) &gt; NUM_QUERIES (36) &gt; MIN_UNIQUE_QUERIES (28)</code> and <code>TRACE_LENGTH (128) = 32 + 96</code>.</td></tr>
+
+    <tr><td>24</td><td><code>P_eq_formula</code></td><td>The modulus is 2^64 − 2^32 + 1.</td></tr>
+    <tr><td>25</td><td><code>P_pos</code></td><td>The modulus is positive.</td></tr>
+    <tr><td>26</td><td><code>P_lt_u64</code></td><td>The modulus is less than 2^64.</td></tr>
+    <tr><td>27</td><td><code>gAdd_canonical</code></td><td>Addition returns a canonical residue.</td></tr>
+    <tr><td>28</td><td><code>gMul_canonical</code></td><td>Multiplication returns a canonical residue.</td></tr>
+    <tr><td>29</td><td><code>gSub_canonical</code></td><td>Subtraction of canonical inputs returns a canonical residue.</td></tr>
+    <tr><td>30</td><td><code>gAdd_comm</code></td><td>Field addition is commutative.</td></tr>
+    <tr><td>31</td><td><code>gMul_comm</code></td><td>Field multiplication is commutative.</td></tr>
+    <tr><td>32</td><td><code>v2_canonical_eliminates_crt</code></td><td>Under v2's strict <code>&lt; P</code> check, equal residues mod <code>P</code> imply identical raw values and 8-byte encodings.</td></tr>
+    <tr><td>33</td><td><code>gSub_eq_addmod</code></td><td>Mathematical <code>gSub a b</code> equals <code>GoldilocksField.sol:24</code> (<code>addmod(a, P - b, P)</code>).</td></tr>
+    <tr><td>34</td><td><code>gMul_no_uint256_overflow</code></td><td>For all canonical <code>a, b &lt; P</code>, <code>a * b &lt; 2<sup>128</sup> &lt; 2<sup>256</sup></code> (zero EVM <code>uint256</code> overflow).</td></tr>
+    <tr><td>35</td><td><code>gSub_add_cancel</code></td><td>Additive cancellation: <code>gAdd (gSub a b) b = a</code> over all canonical <code>a, b &lt; P</code>.</td></tr>
+    <tr><td>36</td><td><code>gAdd_sub_cancel</code></td><td>Subtractive cancellation: <code>gSub (gAdd a b) b = a</code> over all canonical <code>a, b &lt; P</code>.</td></tr>
+    <tr><td>37</td><td><code>fp2Mul_canonical</code></td><td>Multiplication in Winterfell's <code>F<sub>p</sub>[t]/(t<sup>2</sup> - t + 2)</code> always yields canonical <code>&lt; P</code> limbs.</td></tr>
+    <tr><td>38</td><td><code>fp2Mul_comm</code></td><td><code>fp2Mul</code> is strictly commutative across all <code>F<sub>p</sub>[t]/(t<sup>2</sup> - t + 2)</code> elements.</td></tr>
+    <tr><td>39</td><td><code>fp2Mul_sol_karatsuba_exact</code></td><td><strong>Exact Karatsuba Equivalence:</strong> <code>GoldilocksField.sol:75-86</code> (<code>mulExt</code>) equals exact multiplication in <code>F<sub>p</sub>[t]/(t<sup>2</sup> - t + 2)</code>.</td></tr>
+    <tr><td>40</td><td><code>fp2Norm_exact</code></td><td><strong>Exact Frobenius Norm:</strong> <code>fp2Mul a (fp2Frob a) = &langle;fp2Norm a, 0&rangle;</code> matching <code>GoldilocksField.sol:116-135</code>.</td></tr>
+    <tr><td>41</td><td><code>fp2Norm_discriminant_identity</code></td><td>Proves <code>4 * N(a0 + a1&middot;t) &equiv; (2a0 + a1)<sup>2</sup> + 7a1<sup>2</sup> (mod P)</code>.</td></tr>
+    <tr><td>42</td><td><code>powMod_eq_natPow</code></td><td>Square-and-multiply loop matching <code>GoldilocksField.sol:34-44</code> equals <code>(base ^ exp) % m</code> for every 64-bit exponent.</td></tr>
+    <tr><td>43</td><td><code>fp2_irreducible_euler</code></td><td><strong>Euler Irreducibility Certificate:</strong> <code>(P-7)<sup>(P-1)/2</sup> &equiv; -1 (mod P)</code> — proving <code>t<sup>2</sup> - t + 2</code> is irreducible over <code>F<sub>P</sub></code> (<code>invExt</code> never hits zero norm).</td></tr>
+    <tr><td>44</td><td><code>v2_zk_blinding_exceeds_queries</code></td><td>Checks 32 + 96 = 128, 28 &lt; 36 &lt; 96 and 128 − 1 − 36 = 91. This is an arithmetic bound.</td></tr>
+
   </tbody>
 </table>
 </div>
 
-<h3>2.4 <code>PqMultisig.lean</code> — M-of-N Post-Quantum Multisig &amp; Social Recovery (5 Theorems, 232 LOC)</h3>
-<div style="overflow-x:auto">
+<h3>2.4 <code>PqMultisig.lean</code> — M-of-N Post-Quantum Multisig &amp; Social Recovery (5 Theorems, 324 LOC)</h3>
+<div role="region" tabindex="0" aria-label="Multisig model" style="overflow-x:auto">
 <table>
   <thead><tr><th>#</th><th>Theorem</th><th>Verified Guarantee</th></tr></thead>
   <tbody>
-    <tr><td>38</td><td><code>strictly_increasing_indices_nodup</code></td><td>Strictly ascending <code>signerIndices</code> guarantees all <code>M</code> participating signers are pairwise distinct (<code>List.Nodup</code>) — eliminating duplicate-signer replay.</td></tr>
-    <tr><td>39</td><td><code>strictly_increasing_commitments_nodup</code></td><td>Strictly ascending <code>signerCommitments</code> guarantees all <code>N</code> signers are pairwise distinct and distinct indices map to distinct keys.</td></tr>
-    <tr><td>40</td><td><code>msig_exact_layout_bounds</code></td><td>Zero-copy calldata layout <code>2 + 32*N + M + M*sigSize</code> strictly partitions header, commitments, indices, and sub-signatures (exact 7,508 B for 2-of-3 SPHINCS⁻ C7).</td></tr>
-    <tr><td>41</td><td><code>msig_verify_soundness_iff</code></td><td><code>verifyMultisig</code> returns <code>true</code> iff <code>idCom &ne; 0</code>, <code>1 &le; M &le; N &le; 16</code>, exact byte length, canonical ascending signers matching <code>idCom</code>, <code>M</code> distinct indices, and all <code>M</code> verify.</td></tr>
-    <tr><td>42</td><td><code>msig_domain_separation_disjoint</code></td><td>UserOp (<code>ZK-ACE:PQ-MSIG-OP:v1</code>) and EIP-1271 (<code>ZK-ACE:PQ-MSIG-1271:v1</code>) preimages are disjoint, and distinct multisig <code>idCom</code>s never collide across vaults.</td></tr>
+    <tr><td>45</td><td><code>strictly_increasing_indices_nodup</code></td><td>Strictly ascending <code>signerIndices</code> guarantees all <code>M</code> participating signers are pairwise distinct (<code>List.Nodup</code>) — eliminating duplicate-signer replay.</td></tr>
+    <tr><td>46</td><td><code>strictly_increasing_commitments_nodup</code></td><td>Strictly ascending <code>signerCommitments</code> guarantees all <code>N</code> signers are pairwise distinct and distinct indices map to distinct keys.</td></tr>
+    <tr><td>47</td><td><code>msig_exact_layout_bounds</code></td><td>Zero-copy calldata layout <code>2 + 32*N + M + M*sigSize</code> strictly partitions header, commitments, indices, and sub-signatures (exact 7,508 B for 2-of-3 SPHINCS⁻ C7).</td></tr>
+    <tr><td>48</td><td><code>msig_verify_soundness_iff</code></td><td><code>verifyMultisig</code> returns <code>true</code> iff <code>idCom &ne; 0</code>, <code>1 &le; M &le; N &le; 16</code>, exact byte length, canonical ascending signers matching <code>idCom</code>, <code>M</code> distinct indices, and all <code>M</code> verify.</td></tr>
+    <tr><td>49</td><td><code>msig_domain_separation_disjoint</code></td><td>UserOp (<code>ZK-ACE:PQ-MSIG-OP:v1</code>) and EIP-1271 (<code>ZK-ACE:PQ-MSIG-1271:v1</code>) preimages are disjoint, and distinct multisig <code>idCom</code>s never collide across vaults.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>2.5 <code>SafeGuard.lean</code> — <code>ZkAceSafeGuard</code> Post-Quantum Safe v1.3/v1.4/v1.5 Deadbolt (7 Theorems, 635 LOC)</h3>
+<div role="region" tabindex="0" aria-label="Safe Guard model" style="overflow-x:auto">
+<table>
+  <thead><tr><th>#</th><th>Theorem</th><th>Verified Guarantee</th></tr></thead>
+  <tbody>
+    <tr><td>50</td><td><code>guard_requires_pq_when_active</code></td><td>When active and <code>postIncrementNonce &gt; 0</code>, <code>checkTransaction</code> succeeds iff transient (<code>TSTORE</code>) or persistent PQ approval exists for <code>(safe, pqEpoch, safeTxHash)</code>, and strictly consumes it once.</td></tr>
+    <tr><td>51</td><td><code>guard_unconfigured_never_bricks</code></td><td>Whenever <code>active = false</code> (including <code>Safe.setGuard</code> before <code>enable</code>, or after <code>disable</code>), <code>checkTransaction</code> always passes through unchanged (zero bricking).</td></tr>
+    <tr><td>52</td><td><code>guard_enable_requires_pop</code></td><td><code>enable</code> succeeds iff <code>validator &notin; {0, guard, safe}</code> has code, <code>idCom</code> is valid, <code>pqEpoch + 1 &lt; 2<sup>64</sup></code>, and live Proof-of-Possession verifies (eliminating typo lockouts).</td></tr>
+    <tr><td>53</td><td><code>guard_cross_safe_isolation</code></td><td>For any <code>safe<sub>1</sub> &ne; safe<sub>2</sub></code>, every lifecycle, approval, or guard hook mutation by <code>safe<sub>1</sub></code> leaves <code>safe<sub>2</sub></code>'s config and persistent/transient approvals bit-for-bit identical.</td></tr>
+    <tr><td>54</td><td><code>guard_epoch_monotonic_and_kills_stale</code></td><td><code>enable</code>, <code>disable</code>, and <code>revokeApprovals</code> strictly increment checked <code>uint64 pqEpoch</code> (zero wrap-around) and immediately render stale prior-epoch approvals unusable.</td></tr>
+    <tr><td>55</td><td><code>guard_nonce_offset_exact</code></td><td>Subtracting one recovers the pre-increment nonce in the natural-number model.</td></tr>
+    <tr><td>56</td><td><code>guard_domain_disjoint_from_account_and_multisig</code></td><td>The three Guard labels differ from one another and the tested account and multisig labels. Preimage records are injective in their fields.</td></tr>
+
   </tbody>
 </table>
 </div>
@@ -171,7 +201,7 @@ blockquote.tcb{border-left-color:var(--cyan)}
 <h2>3. Verbatim Lean 4 Kernel <code>#print axioms</code> Audit</h2>
 <p>Exact output of <code>cd formal/lean &amp;&amp; lake env lean ZkAceFormal/AxiomAudit.lean</code> on <code>leanprover/lean4:v4.36.0</code>. Every theorem depends <strong>strictly</strong> on standard Lean 4 core foundations (<code>propext</code>, <code>Classical.choice</code>, <code>Quot.sound</code>) — <strong>zero <code>sorryAx</code>, zero <code>Lean.ofReduceBool</code>, zero custom axioms</strong>:</p>
 
-<pre><code>'ZkAceFormal.SphincsC7.sig_layout_exact' does not depend on any axioms
+<pre tabindex="0"><code>'ZkAceFormal.SphincsC7.sig_layout_exact' does not depend on any axioms
 'ZkAceFormal.SphincsC7.yul_memory_non_aliasing' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ZkAceFormal.SphincsC7.swar_block12_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ZkAceFormal.SphincsC7.swar_tail9_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -194,6 +224,15 @@ blockquote.tcb{border-left-color:var(--cyan)}
 'ZkAceFormal.AccountV2.quantum_sunset_reachable' depends on axioms: [propext, Quot.sound]
 'ZkAceFormal.AccountV2.quantum_sunset_invalidates_prior_epoch' depends on axioms: [propext, Quot.sound]
 'ZkAceFormal.AccountV2.eip1271_hybrid_requires_both' depends on axioms: [propext, Quot.sound]
+'ZkAceFormal.Goldilocks.P_eq_formula' does not depend on any axioms
+'ZkAceFormal.Goldilocks.P_pos' does not depend on any axioms
+'ZkAceFormal.Goldilocks.P_lt_u64' does not depend on any axioms
+'ZkAceFormal.Goldilocks.gAdd_canonical' does not depend on any axioms
+'ZkAceFormal.Goldilocks.gMul_canonical' does not depend on any axioms
+'ZkAceFormal.Goldilocks.gSub_canonical' depends on axioms: [propext, Quot.sound]
+'ZkAceFormal.Goldilocks.gAdd_comm' does not depend on any axioms
+'ZkAceFormal.Goldilocks.gMul_comm' does not depend on any axioms
+
 'ZkAceFormal.Goldilocks.v2_canonical_eliminates_crt' depends on axioms: [propext]
 'ZkAceFormal.Goldilocks.gSub_eq_addmod' depends on axioms: [propext, Quot.sound]
 'ZkAceFormal.Goldilocks.gMul_no_uint256_overflow' does not depend on any axioms
@@ -211,69 +250,70 @@ blockquote.tcb{border-left-color:var(--cyan)}
 'ZkAceFormal.PqMultisig.strictly_increasing_commitments_nodup' depends on axioms: [propext]
 'ZkAceFormal.PqMultisig.msig_exact_layout_bounds' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ZkAceFormal.PqMultisig.msig_verify_soundness_iff' depends on axioms: [propext, Quot.sound]
-'ZkAceFormal.PqMultisig.msig_domain_separation_disjoint' does not depend on any axioms</code></pre>
+'ZkAceFormal.PqMultisig.msig_domain_separation_disjoint' does not depend on any axioms
+'ZkAceFormal.SafeGuard.guard_requires_pq_when_active' depends on axioms: [propext, Quot.sound]
+'ZkAceFormal.SafeGuard.guard_unconfigured_never_bricks' depends on axioms: [propext]
+'ZkAceFormal.SafeGuard.guard_enable_requires_pop' depends on axioms: [propext, Quot.sound]
+'ZkAceFormal.SafeGuard.guard_cross_safe_isolation' depends on axioms: [propext]
+'ZkAceFormal.SafeGuard.guard_epoch_monotonic_and_kills_stale' depends on axioms: [propext, Quot.sound]
+'ZkAceFormal.SafeGuard.guard_nonce_offset_exact' depends on axioms: [propext, Quot.sound]
+'ZkAceFormal.SafeGuard.guard_domain_disjoint_from_account_and_multisig' does not depend on any axioms</code></pre>
 
 <h2>4. Layer 2 — Halmos 0.3.3 + Z3 4.12.6 Symbolic EVM Bytecode Verification</h2>
-<p>Verified directly against the compiled Solc 0.8.28 Cancun deployment artifacts in <code>contracts/out/</code> (<code>halmos --forge-build-out contracts/out --contract ZkAceV2SymTest --solver-timeout-assertion 30000</code> — <strong>20 passed, 0 failed in 10.92s</strong>):</p>
+<p>25 symbolic checks passed with explicit Z3 on local Solc 0.8.28 Prague artifacts. Times and paths below are from one 16.97s run. The malformed C7 UserOp examples use 0, 32 and 65 bytes. The STARK length examples use 4 and 65,537 bytes.</p>
+<pre tabindex="0"><code>halmos --solver-command "$(command -v z3)" --solver-threads 2 --forge-build-out contracts/out --contract ZkAceV2SymTest --solver-timeout-assertion 30000</code></pre>
 
-<div style="overflow-x:auto">
+<div role="region" tabindex="0" aria-label="Symbolic checks" style="overflow-x:auto">
 <table>
   <thead><tr><th>Status</th><th>Symbolic Bytecode Proof (<code>ZkAceV2.sym.t.sol</code>)</th><th>Paths</th><th>Time</th></tr></thead>
   <tbody>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_eip1271PureAndHybridRejectsInvalid</code></td><td>4</td><td>0.43s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_executeBatchGuardAndEip712Domain</code></td><td>4</td><td>0.07s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_eip1271PureAndHybridRejectsInvalid</code></td><td>4</td><td>0.45s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_executeBatchGuardAndEip712Domain</code></td><td>4</td><td>0.32s</td></tr>
     <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_hybridRejectsShortOrMalleableEcdsaEvenIfPqPasses</code></td><td>2</td><td>0.08s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_hybridRejectsWhenPqFailsEvenWithAnyEcdsa</code></td><td>8</td><td>0.31s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_hybridRejectsWhenPqFailsEvenWithAnyEcdsa</code></td><td>8</td><td>0.15s</td></tr>
     <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_pausedBlocksExecuteAndConfirmsAllowsRecovery</code></td><td>2</td><td>0.18s</td></tr>
     <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_purePqFailureNeverAdvancesNonce</code></td><td>3</td><td>0.05s</td></tr>
     <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_purePqSuccessAdvancesNonceByOne</code></td><td>1</td><td>0.03s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_quantumSunsetRestoresPurePqAndBumpsAuthEpoch</code></td><td>6</td><td>0.45s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_selfBrickGuardsAndErc165</code></td><td>1</td><td>0.07s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_timelocksCannotBeBypassed</code></td><td>1</td><td>0.07s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_unauthorizedCallerBlocked</code></td><td>4</td><td>0.06s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_factoryV2_addressSeparationAndZeroCommitmentGuard</code></td><td>2</td><td>0.31s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_goldilocks_addSubCanonicalAndAntiCrt</code></td><td>8</td><td>7.53s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_pqMultisig_2of3RequiresBaseAndDomainSeparates</code></td><td>10</td><td>0.44s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_pqMultisig_commitmentMismatchAlwaysRejects</code></td><td>2</td><td>0.07s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_quantumSunsetRestoresPurePqAndBumpsAuthEpoch</code></td><td>6</td><td>0.38s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_selfBrickGuardsAndErc165</code></td><td>1</td><td>0.08s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_timelocksCannotBeBypassed</code></td><td>2</td><td>0.09s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_accountV2_unauthorizedCallerBlocked</code></td><td>4</td><td>0.07s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_factoryV2_addressSeparationAndZeroCommitmentGuard</code></td><td>2</td><td>0.30s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_goldilocks_addSubCanonicalAndAntiCrt</code></td><td>8</td><td>11.46s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_pqMultisig_2of3RequiresBaseAndDomainSeparates</code></td><td>10</td><td>0.49s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_pqMultisig_commitmentMismatchAlwaysRejects</code></td><td>2</td><td>0.08s</td></tr>
     <tr><td><span class="pass">PASS</span></td><td><code>check_pqMultisig_rejectsBadThresholdLengthOrDuplicateCommitments</code></td><td>1</td><td>0.04s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_pqMultisig_rejectsDuplicateOrUnsortedIndices</code></td><td>6</td><td>0.16s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_sphincs_badLengthReturnsFalseAndErc7913Invalid</code></td><td>1</td><td>0.03s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_sphincs_canonicalCommitmentGuard</code></td><td>2</td><td>0.01s</td></tr>
-    <tr><td><span class="pass">PASS</span></td><td><code>check_validators_domainDisjointnessAndStarkBounds</code></td><td>14</td><td>0.43s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_pqMultisig_rejectsDuplicateOrUnsortedIndices</code></td><td>6</td><td>0.17s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_safeGuard_activeBlocksUnapprovedAndConsumesOnce</code></td><td>10</td><td>0.84s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_safeGuard_crossSafeIsolationAndEpochRevocation</code></td><td>7</td><td>0.40s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_safeGuard_enableRequiresValidPopAndBlocksSelfBrick</code></td><td>6</td><td>0.15s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_safeGuard_erc165AndUnconfiguredPassThrough</code></td><td>4</td><td>0.06s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_safeGuard_transientApprovalAtomicAndCleared</code></td><td>7</td><td>0.41s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_sphincs_badLengthReturnsFalseAndErc7913Invalid</code></td><td>1</td><td>0.08s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_sphincs_canonicalCommitmentGuard</code></td><td>2</td><td>0.02s</td></tr>
+    <tr><td><span class="pass">PASS</span></td><td><code>check_validators_domainDisjointnessAndStarkBounds</code></td><td>14</td><td>0.48s</td></tr>
   </tbody>
 </table>
 </div>
 
-<h3>Comparison vs. EF PQ Reference (<code>lfglabs-dev/SPHINCS-</code> / VerityLabs)</h3>
-<div style="overflow-x:auto">
-<table>
-  <thead><tr><th>Dimension</th><th><code>lfglabs-dev/SPHINCS-</code> (VerityLabs)</th><th>ZK-ACE v2</th></tr></thead>
-  <tbody>
-    <tr><td>Parameter Set &amp; Verify Gas</td><td>SPHINCS⁻ C13 (~105k–127k gas)</td><td><strong>SPHINCS⁻ C7 (~106k gas, ERC-7913, disjoint <code>H_msg</code>)</strong></td></tr>
-    <tr><td>Lean 4 Custom Axioms on <code>main</code></td><td>3 residual axioms</td><td><strong>0 custom axioms &middot; 0 <code>sorryAx</code> &middot; 0 <code>ofReduceBool</code> (42/42)</strong></td></tr>
-    <tr><td>Smart Account, M-of-N Multisig &amp; 2-of-2 Hybrid</td><td>Verifier contract only</td><td><strong>Full <code>ZkAceAccountV2</code> + <code>PqMultisigValidator</code> + <code>FactoryV2</code> (15 Lean 4 + 15 Halmos + 128k-call invariants)</strong></td></tr>
-    <tr><td>Compiled Cancun Bytecode SMT Replay</td><td>No</td><td><strong>Yes — Halmos 0.3.3 + Z3 on <code>contracts/out</code> (20/20) + 25-check Sync Gate</strong></td></tr>
-    <tr><td>Exact <code>F<sub>p</sub>[t]/(t<sup>2</sup> - t + 2)</code> &amp; STARK Anti-CRT Proofs</td><td>No</td><td><strong>Yes — 14 Lean 4 theorems + Halmos bytecode checks</strong></td></tr>
-  </tbody>
-</table>
-</div>
+<h3>Additional evidence</h3>
+<p>Foundry passed 120 tests with two chain-dependent skips. The v2 account and Guard invariant suites each used 128,000 calls. The local Guard tests model the Safe hook. Independent review of the intended Safe version, modules and validator remains necessary.</p>
 
 <h2>5. Trusted Computing Base (TCB) &amp; Non-Goals</h2>
 <blockquote class="tcb">
   <strong>Honest engineering boundaries:</strong> Every formal proof rests on explicit assumptions. Here is exactly what remains outside our Lean 4 + Halmos proof boundary:
 </blockquote>
 <ul>
-  <li><strong>Cryptographic Hardness:</strong> Keccak-256 second-preimage / multi-target security at <strong>NIST PQ Category 1</strong> (128-bit classical / 64-bit Grover query depth for <code>n=16</code> SPHINCS⁻ C7, recommended up to ~2<sup>15</sup> sigs/key), Poseidon2 + Fiat-Shamir FRI soundness for optional STARK v2 (256-bit secret), and secp256k1 hardness as the second factor in 2-of-2 EIP-712 Hybrid mode.</li>
-  <li><strong>Solc 0.8.28 Yul-to-EVM Codegen Outside Halmos Checks:</strong> Lean 4 models the exact Yul semantics of <code>SphincsC7Validator.sol</code> rather than verifying Solc itself; <code>formal/check-correspondence.py</code> mechanically cross-checks 25 critical constants/tags/bounds, Halmos 0.3.3 + Z3 verifies 20 core properties directly on compiled bytecode, and Foundry verifies full signatures differentially plus 128,000-call stateful v2 invariants.</li>
-  <li><strong>Client &amp; Hardware Runtime:</strong> Rust/WASM provers (<code>zk-ace-sphincs</code>, <code>zk-ace-signer</code>, <code>zk-ace-stark</code>), browser Web Worker isolation, Watch-Only Air-Gapped signing flow, CSP/zero-<code>innerHTML</code> vault UI, OS/browser security, and external hardware wallet firmware are tested by automated suites and live Arbitrum fork E2E rather than formally proved in Lean 4.</li>
+  <li><strong>Cryptographic Hardness:</strong> Keccak-256 second-preimage / multi-target security at <strong>Category 1 design target</strong> (128-bit classical / 64-bit Grover query depth for <code>n=16</code> SPHINCS⁻ C7, recommended up to ~2<sup>15</sup> sigs/key), Poseidon2 + Fiat-Shamir FRI soundness for optional STARK v2 (256-bit secret), and secp256k1 hardness as the second factor in 2-of-2 EIP-712 Hybrid mode.</li>
+  <li><strong>Safe module paths</strong> require separate review. A transaction guard applies when the Safe calls the hook. The scanner lists reported modules and cannot assess their code.</li>
+  <li><strong>Source checks</strong> cover selected literals and patterns. The 37 checks and four drift regressions do not verify the compiler.</li>
+  <li><strong>Client and hardware limits.</strong> Local tests exercise Rust, WASM, the compiled worker and simulated wallet requests. Lean does not model these components. Browser behavior, physical devices, firmware and Ledger Clear Signing remain unverified. Earlier Arbitrum fork runs are historical.</li>
   <li><strong>L1/L2 Infrastructure &amp; External Audit:</strong> Ethereum BLS consensus, L2 sequencers, ERC-4337 bundlers, and RPC transport are external dependencies; an independent third-party audit is still required before mainnet custody (see <code>docs/audit-scope.md</code>).</li>
 </ul>
 
 <h2>6. Independent Reproduction</h2>
-<p>The public source includes 41 of the original 42 Lean results. The omitted result concerns retired v1 contracts. The verification script also runs the axiom audit, the source correspondence checks, the Halmos suite and the Foundry tests.</p>
-<pre><code>git clone --recurse-submodules https://github.com/zkace/quantum-resistance.git
-cd quantum-resistance
-./formal/verify-all.sh</code></pre>
-<p>See <a href="https://github.com/zkace/quantum-resistance/blob/main/docs/formal-verification.md" target="_blank"><code>docs/formal-verification.md</code></a> and <a href="https://github.com/zkace/quantum-resistance/tree/main/formal/lean" target="_blank"><code>formal/lean/</code></a> for full proof sources.</p>
+<p>Use a complete checkout including the reviewed local sources and pinned submodules. Provide Lean 4.36.0, Python 3.10+, Foundry, offline Solc 0.8.28, Halmos 0.3.3 and Z3 4.12.6. Set FOUNDRY_SOLC to the local compiler if needed. Run from the repository root.</p>
+<pre tabindex="0"><code>./formal/verify-all.sh</code></pre>
+<p>See <code>docs/formal-verification.md</code> and <code>formal/lean/</code> in the same revision for sources and assumptions.</p>
 </body>
 </html>

@@ -101,7 +101,7 @@ pub fn grind_r_with_domain(
     root: U256,
     message: U256,
     hmsg_domain: &[u8; 32],
-) -> Result<(U256, U256), String> {
+) -> Result<(U256, U256), &'static str> {
     let a_mask = (1u64 << A) - 1;
     let last_shift = (K - 1) * A; // 7 * 16 = 112
 
@@ -131,10 +131,10 @@ pub fn grind_r_with_domain(
     }
 
     r_buf.zeroize();
-    Err("FORS+C R grinding failed".into())
+    Err("FORS+C R grinding failed")
 }
 
-pub fn grind_r(seed: U256, sk_prf: U256, root: U256, message: U256) -> Result<(U256, U256), String> {
+pub fn grind_r(seed: U256, sk_prf: U256, root: U256, message: U256) -> Result<(U256, U256), &'static str> {
     grind_r_with_domain(seed, sk_prf, root, message, &HMSG_DOMAIN_RAW)
 }
 
@@ -143,14 +143,14 @@ pub fn sign_fors(
     seed: U256,
     sk_seed: U256,
     digest: U256,
-) -> Result<([U256; K], [[U256; A]; K - 1], U256), String> {
+) -> Result<([U256; K], [[U256; A]; K - 1], U256), &'static str> {
     let a_mask = (1u64 << A) - 1;
     let mut indices = [0usize; K];
     for i in 0..K {
         indices[i] = (hash::u256_shr(&digest, i * A) & a_mask) as usize;
     }
     if indices[K - 1] != 0 {
-        return Err("FORS+C forced-zero violated".into());
+        return Err("FORS+C forced-zero violated");
     }
 
     let ht_idx = (hash::u256_shr(&digest, K * A) & ((1u64 << H) - 1)) as u32;

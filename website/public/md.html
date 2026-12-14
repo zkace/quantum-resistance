@@ -30,18 +30,22 @@ td{padding:10px 12px;border:1px solid var(--border);color:var(--text2)}
 ul{margin:8px 0 16px;padding-left:22px}
 li{margin:5px 0;color:var(--text2)}
 blockquote{border-left:3px solid var(--amber);padding:10px 16px;margin:14px 0 22px;background:var(--surface);border-radius:0 8px 8px 0;color:var(--text2)}
+.topnav,.topnav>div{display:flex;flex-wrap:wrap;gap:.75rem;min-width:0}
+body{overflow-wrap:anywhere}
+table,pre{overflow-wrap:normal}
+:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
 </style>
 </head>
 <body>
-<div class="topnav">
+<div class="topnav" role="navigation" aria-label="Site">
   <a href="/">&larr; Back to ZK-ACE v2</a>
-  <div><a href="/verification.html" style="margin-right:16px">Formal Proofs</a><a href="/faq.html" style="margin-right:16px">FAQ</a><a href="https://vault.zkace.io">Vault Preview &nearr;</a></div>
+  <div><a href="/scanner.html" style="margin-right:16px">Quantum X-Ray</a><a href="/verification.html" style="margin-right:16px">Formal Proofs</a><a href="/faq.html" style="margin-right:16px">FAQ</a><a href="https://vault.zkace.io">Vault Preview &nearr;</a></div>
 </div>
 
 <h1>ZK-ACE v2: The Complete Technical Guide</h1>
 <p><strong>Post-quantum modular smart accounts on Ethereum &amp; L2s, explained from first principles.</strong></p>
 
-<blockquote><strong>Preview-only &amp; pre-audit notice:</strong> ZK-ACE v2 is open-source, fork-tested pre-audit software. Mainnet v2 contracts are <strong>not yet deployed</strong> on Ethereum, Arbitrum One, Base, or OP Mainnet — all four networks are currently <strong>Preview Only (deposits disabled)</strong> in the vault app, which verifies exact runtime bytecode via read-only RPC and fails closed whenever contracts are missing or mismatched. Do not send real funds.</blockquote>
+<blockquote><strong>Preview only · Pre-audit.</strong> Treat Ethereum, Arbitrum One, Base and OP Mainnet as preview targets. The vault checks runtime bytecode via read-only RPC before enabling actions. Historical fork results and local predictions cannot confirm production readiness. Do not send real funds.</blockquote>
 
 <h2>Part 1: Why Elliptic Curves Break — and Why Hashes Survive</h2>
 <p>Every standard Ethereum EOA and ECDSA smart wallet depends on the Elliptic Curve Discrete Logarithm Problem (ECDLP) over <code>secp256k1</code>. On a fault-tolerant quantum computer, <strong>Shor's algorithm</strong> reduces ECDLP to period-finding via the Quantum Fourier Transform and recovers the private key in polynomial time once the public key appears on-chain (which happens on your very first outgoing transaction).</p>
@@ -49,23 +53,25 @@ blockquote{border-left:3px solid var(--amber);padding:10px 16px;margin:14px 0 22
 
 <h2>Part 2: The 2026 Post-Quantum EVM Design Space</h2>
 <p>Without waiting for a future Ethereum hard fork (~2029 PQ precompiles), ERC-4337 account abstraction lets smart accounts verify post-quantum authorizations in pure EVM bytecode today. Comparing the real 2026 options:</p>
+<div role="region" tabindex="0" aria-label="Comparison" style="overflow-x:auto">
 <table>
   <thead><tr><th>Approach</th><th>Hardness</th><th>Verify Gas</th><th>Payload Size</th><th>Notes</th></tr></thead>
   <tbody>
-    <tr><td><strong>SPHINCS⁻ C7 (ZK-ACE v2 · ERC-7913)</strong></td><td>Hash-only (Keccak-256 · NIST Cat-1)</td><td><strong>~106k</strong></td><td><strong>3,704 B</strong></td><td>Stateless, Lean 4 + Halmos verified, 258.9k full <code>handleOps</code></td></tr>
-    <tr><td>SPHINCS⁻ C13 (Verity / Lean 4)</td><td>Hash-only (Keccak-256 · NIST Cat-1)</td><td>~105k–127k</td><td>3,688–3,704 B</td><td>Formally verified in Lean 4 by VerityLabs</td></tr>
+    <tr><td><strong>SPHINCS⁻ C7 (ZK-ACE v2 · ERC-7913)</strong></td><td>Hash-only (Keccak-256 · Category 1 target)</td><td><strong>~106k</strong></td><td><strong>3,704 B</strong></td><td>Stateless, Lean model and selected Halmos checks, 258.9k full <code>handleOps</code></td></tr>
+    <tr><td>SPHINCS⁻ C13 (Verity / Lean 4)</td><td>Hash-only (Keccak-256 · Category 1 target)</td><td>~105k–127k</td><td>3,688–3,704 B</td><td>Formally verified in Lean 4 by VerityLabs</td></tr>
     <tr><td>Fireblocks ML-DSA-44 (FIPS 204)</td><td>Module-LWE lattice</td><td>1,230,000</td><td>2,420 B</td><td>Pure Solidity SOTA (~45k only with future EIP-8051)</td></tr>
     <tr><td>ZKnox ETHFALCON / EPERVIER</td><td>NTRU lattice</td><td>~1.8M / ~1.9M</td><td>666 B / 2,202 B</td><td>Smallest lattice sig (future EIP-8052 precompile)</td></tr>
     <tr><td><strong>True-ZK STARK v2 (ZK-ACE Optional)</strong></td><td>Hash-only (Poseidon2 + Keccak)</td><td>3,925,716</td><td>~24.4–24.6 KB</td><td>128-row CSPRNG-blinded trace, 256-bit secret</td></tr>
     <tr><td>PSE WHIR (KoalaBear ext4)</td><td>Hash-only PCS (100b / 80b)</td><td>5,646,080 / 975,202</td><td>~10–35 KB</td><td>100-bit provable Johnson bound vs 80-bit test config</td></tr>
   </tbody>
 </table>
-<p>SPHINCS⁻ C7 wins on BOTH security conservatism (hash-only, zero lattices) AND gas efficiency (<strong>11.6&times; cheaper</strong> than Solidity ML-DSA-44 and <strong>~99&times; cheaper</strong> than ZK-ACE v1).</p>
+</div>
+<p>Figures are historical measurements from different environments. Category 1 is a design target. This construction is not a FIPS 205 certification.</p>
 
 <h2>Part 3: Inside SPHINCS⁻ C7 (ZK-ACE v2 Default)</h2>
-<p>ZK-ACE v2 implements the Ethereum Foundation PQ team's <strong>SPHINCS⁻ C7</strong> parameter set in Rust/WASM (<code>crates/zk-ace-sphincs</code>, 141 KB WASM bundle) and pure-Yul Solidity (<code>contracts/src/SphincsC7Validator.sol</code>):</p>
+<p>ZK-ACE v2 implements the Ethereum Foundation PQ team's <strong>SPHINCS⁻ C7</strong> parameter set in Rust/WASM (<code>crates/zk-ace-sphincs</code>, 134,440 bytes WASM bundle) and pure-Yul Solidity (<code>contracts/src/SphincsC7Validator.sol</code>):</p>
 <ul>
-  <li><strong>Parameters:</strong> <code>n = 16</code> (NIST PQ Category 1: 128-bit classical / 64-bit Grover query depth matching FIPS 205 SLH-DSA-128 &amp; AES-128; recommended up to ~2<sup>15</sup> signatures before key rotation), hypertree height <code>h = 24</code>, layers <code>d = 2</code> (12-level subtrees), FORS+C <code>a = 16, k = 8</code> (forced-zero last tree optimization), WOTS+C <code>w = 8, l = 43, swn = 151</code>, domain-separated FIPS 205 &sect;4.2 ADRS via Keccak-256, and dedicated zeroized <code>sk_prf</code>.</li>
+  <li><strong>Parameters:</strong> <code>n = 16</code> (Category 1 design target: 128-bit classical / 64-bit Grover query depth matching FIPS 205 SLH-DSA-128 &amp; AES-128; recommended up to ~2<sup>15</sup> signatures before key rotation), hypertree height <code>h = 24</code>, layers <code>d = 2</code> (12-level subtrees), FORS+C <code>a = 16, k = 8</code> (forced-zero last tree optimization), WOTS+C <code>w = 8, l = 43, swn = 151</code>, domain-separated FIPS 205 &sect;4.2 ADRS via Keccak-256, and dedicated zeroized <code>sk_prf</code>.</li>
   <li><strong>On-chain commitment &amp; ERC-7913 key:</strong> <code>idCom = bytes32(pk_seed[0..16] || pk_root[0..16])</code> (fits in 1 storage slot and directly implements finalized Ethereum <strong>ERC-7913</strong> <code>IERC7913SignatureVerifier</code>, returning <code>0x024ad318</code> on valid signatures).</li>
   <li><strong>Cross-protocol &amp; epoch domain separation:</strong>
     <ul>
@@ -75,32 +81,36 @@ blockquote{border-left:3px solid var(--amber);padding:10px 16px;margin:14px 0 22
     </ul>
   </li>
   <li><strong>Signer optimizations:</strong> O(A) streaming TreeHash (544 bytes stack vs 16 MB naive), cached top subtree (262 KB RAM &rarr; O(1) top-layer signing), forced-zero last FORS tree shortcut, and automatic <code>ZeroizeOnDrop</code> of all secret key material (<code>sk_seed</code> and <code>sk_prf</code>).</li>
-  <li><strong>Measured performance:</strong> ~904ms WASM keygen, ~2.0s WASM sign, 3,704 B signature (+65 B in 2-of-2 Hybrid mode), <strong>106,055 gas</strong> verify, <strong>258,913 gas</strong> full EntryPoint v0.7 steady-state <code>handleOps</code>.</li>
+  <li><strong>Historical timing and gas measurements</strong> include ~904ms WASM keygen on an earlier build, ~2.0s WASM sign, 3,704 B signature (+65 B in 2-of-2 Hybrid mode), <strong>106,055 gas</strong> verify, <strong>258,913 gas</strong> full EntryPoint v0.7 steady-state <code>handleOps</code>.</li>
 </ul>
 
 <h2>Part 4: Inside True-ZK STARK v2 (Optional Research Module)</h2>
-<p>To eliminate every flaw found in the v1 STARK prototype while demonstrating a genuinely zero-knowledge hash-based prover on EVM, we rewrote <code>crates/zk-ace-stark</code> and <code>contracts/src/StarkVerifierV2.sol</code> from scratch:</p>
+<p>The optional STARK v2 research validator uses a Poseidon2 trace over Goldilocks. Review the field assumptions separately from the default C7 validator.</p>
 <ul>
-  <li><strong>Zero-Knowledge Blinding:</strong> <code>TRACE_LENGTH = 128</code> (32 active Poseidon2 rows + <strong>96 CSPRNG random blinding rows</strong>), <code>TRACE_WIDTH = 8</code> (zero dummy columns). With 36 queries against a degree-127 polynomial, Lagrange interpolation cannot recover the secret — enforced by an explicit attack regression test in Rust.</li>
+  <li>The trace has 32 active rows and 96 random blinding rows. Local checks on row counts alone cannot establish zero knowledge.</li>
   <li><strong>256-bit Secret:</strong> Full 4 Goldilocks elements <code>REV[0..4]</code> derived from PBKDF2-SHA512 (128-bit Grover preimage margin).</li>
-  <li><strong>Canonical Packing &amp; Soundness:</strong> Tight 8-byte big-endian field packing enforcing strict <code>val &lt; P</code> before every Keccak hash and arithmetic operation (eliminating the v1 CRT forgery), explicit <code>friCom1 == keccak256(rem_le)</code> verification, exact <code>proof.length</code> check (&le; 64 KiB DoS bound), &ge; 28 unique-query floor, non-reverting <code>_drawExt</code>, radix-4 closed-form inverse DFT FRI folding, Montgomery batch inversion, and deduplicated level-by-level batch Merkle openings.</li>
-  <li><strong>Measured performance:</strong> ~273ms–1.7s WASM prove (793 KB WASM), <strong>~24.4–24.6 KB</strong> proof (3.5&times; smaller than v1), <strong>3,925,716 gas</strong> verify (2.7&times; cheaper than v1).</li>
+  <li>Field elements use canonical eight-byte encodings. The current verifier limits proof sizes and requires a minimum number of unique queries.</li>
+  <li><strong>Historical timing and gas measurements</strong> include ~273ms–1.7s WASM proving time on an earlier build (the current binary is 613,505 bytes), <strong>~24.4–24.6 KB</strong> proof (3.5&times; smaller than v1), <strong>3,925,716 gas</strong> verify (2.7&times; cheaper than v1).</li>
 </ul>
 
 <h2>Part 5: Modular Smart Account &amp; Universal CREATE2</h2>
 <p><code>ZkAceAccountV2</code> implements ERC-4337 v0.7 <code>BaseAccount</code>, <code>IERC1271</code>, <code>ERC721Holder</code>, <code>ERC1155Holder</code>, and full ERC-165 <code>supportsInterface</code>:</p>
-<pre><code>interface IPqValidator {
+<pre tabindex="0"><code>interface IPqValidator {
     function verify(bytes32 idCom, bytes32 userOpHash, uint256 zkNonce, uint256 chainId, bytes calldata sig) external view returns (bool);
     function verifyEip1271(bytes32 idCom, address account, bytes32 hash, uint256 chainId, bytes calldata sig) external view returns (bool);
     function isValidCommitment(bytes32 idCom) external pure returns (bool);
     function schemeName() external pure returns (string memory);
 }</code></pre>
 <ul>
-  <li><strong>Non-reverting validation:</strong> <code>_validateSignature</code> wraps <code>validator.verify(...)</code> in <code>try/catch</code> and returns <code>SIG_VALIDATION_FAILED (1)</code> on any invalid/dummy signature so bundlers estimate gas cleanly.</li>
-  <li><strong>Optional 2-of-2 EIP-712 Hybrid Guardian &amp; Quantum Sunset:</strong> Set an optional hardware wallet address (<code>guardian &ne; address(0)</code>) via <code>createHybridAccount</code> or a 48-hour timelocked <code>proposeGuardianUpdate</code> (self-bricking <code>guardian == address(this)</code> rejected on-chain). In 2-of-2 mode, every UserOp and EIP-1271 signature requires <em>both</em> PQ verification and non-malleable OpenZeppelin <code>ECDSA.tryRecoverCalldata</code> over standard <strong>EIP-712</strong> structured typed data (<code>HybridUserOp</code> / <code>HybridEip1271</code>). Sunset back to Pure PQ (<code>address(0)</code>) via 48-hour timelock anytime; monotonic <code>authEpoch</code> (packed in Slot 0 alongside <code>validator</code>) and explicit <code>invalidateSignatures()</code> permanently invalidate any pre-harvested signatures.</li>
+  <li>Validator failures are caught during account validation. Estimates still depend on simulation inputs, gas limits, bundler rules and sponsorship.</li>
+  <li><strong>Optional 2-of-2 EIP-712 Hybrid Guardian &amp; Quantum Sunset.</strong> Use <code>createHybridAccount</code> or a 48-hour guardian update to add an ECDSA guardian. Each operation or EIP-1271 signature requires both factors. The injected wallet signs typed hashes and counters. Check the action independently. To remove the guardian, both factors must authorize the proposal and confirmation at least 48 hours apart. Confirmation changes <code>authEpoch</code>, as does <code>invalidateSignatures()</code>.</li>
   <li><strong>48h Timelocked Upgrades:</strong> Identity rotation, validator replacement (blocking <code>address(this)</code> and <code>entryPoint</code>), and guardian update / Quantum Sunset each require a 48-hour waiting period, and cancellations + <code>invalidateSignatures()</code> remain executable even while paused.</li>
-  <li><strong>Formal Verification:</strong> Backed by <a href="/verification.html">42 Lean 4.36.0 theorems</a> (zero <code>sorry</code>, zero custom axioms), a 25-check Source-to-Model Sync Gate, 20/20 Halmos 0.3.3 Z3 symbolic bytecode proofs directly on Cancun Solc 0.8.28 artifacts (including M-of-N <code>PqMultisigValidator</code>), and 128,000-call stateful Foundry v2 invariant fuzzing.</li>
-  <li><strong>Universal Deterministic Addresses:</strong> Deploying through <code>0x4e59b44847b379578588920ca78fbf26c0b4956c</code> places <code>SphincsC7Validator</code> (ERC-7913) at <code>0x5509c61adFE7Fe3af7086a8cc3f62189650E1f09</code>, <code>StarkVerifierV2</code> at <code>0xC37987EF8ce4C1c76F65AF9E4Ee1bcDF7cC23a6B</code>, and <code>ZkAceAccountFactoryV2</code> at <code>0xb50fd0d82bACf10554884Cf83280457629a089C4</code> on every EVM chain.</li>
+  <li><a href="/verification.html">56 Lean model theorems, 37 selected source checks and 25 Halmos checks</a> cover specific statements and compiled harnesses. No local test certifies a production deployment.</li>
+  <li>See <a href="/#deployment">predicted addresses</a> for the factory, validators and Safe Guard. The same deployment inputs are required on each chain.</li>
 </ul>
+<h2>Preview workflows</h2>
+<p>Start with the <a href="/scanner.html#trial">sample Safe</a> or <a href="https://vault.zkace.io/#trial">local verifier trial</a>. Use synthetic credentials only. Back up the original address, network and current credentials. After a rotation or guardian change, enter the deployed address when importing. For watch-only accounts keep the public signer configuration and threshold. Recheck unresolved UserOps before retrying.</p>
+<p>For a Safe, the <a href="/scanner.html">scanner</a> reads configuration and prepares an informational plan. Installing a Guard requires an independent Safe integration. The SDK can encode calls and build requests. The offline CLI signs a digest and cannot reconstruct the transaction from its supplied summary. Check the actual Safe transaction hash and epoch independently.</p>
+<p>For setup, use the README that matches the source revision. The SDK preview requires account-scoped UserOp signing. The EntryPoint transaction can contain several UserOps. Keep the individual UserOp hash before lock. Use the vault support panel to check it again. A successful bundle alone does not establish individual success.</p>
 </body>
 </html>

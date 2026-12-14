@@ -1,0 +1,111 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ethereum/clear-signing-erc7730-registry/master/specs/erc7730-v2.schema.json",
+  "$comment": "ZK-ACE v2 Modular Post-Quantum Smart Account (Pre-Audit Preview — submit upstream only after audited mainnet deployment and Sourcify verification)",
+  "context": {
+    "$id": "ZkAceAccountV2",
+    "contract": {
+      "factory": {
+        "deployments": [
+          { "chainId": 1, "address": "0xb50fd0d82bACf10554884Cf83280457629a089C4" },
+          { "chainId": 10, "address": "0xb50fd0d82bACf10554884Cf83280457629a089C4" },
+          { "chainId": 8453, "address": "0xb50fd0d82bACf10554884Cf83280457629a089C4" },
+          { "chainId": 42161, "address": "0xb50fd0d82bACf10554884Cf83280457629a089C4" }
+        ],
+        "deployEvent": "AccountCreated(address,address,bytes32,address,uint256)"
+      }
+    }
+  },
+  "metadata": {
+    "owner": "ZK-ACE",
+    "contractName": "ZkAceAccountV2",
+    "info": {
+      "url": "https://zkace.io"
+    }
+  },
+  "display": {
+    "formats": {
+      "execute(address target,uint256 value,bytes data)": {
+        "intent": "Execute Vault Call",
+        "interpolatedIntent": "Call {target} sending {value}",
+        "fields": [
+          { "path": "target", "label": "Target", "format": "addressName", "visible": "always" },
+          { "path": "value", "label": "Native Value", "format": "amount", "visible": "always" },
+          { "path": "data", "label": "Calldata", "format": "raw", "visible": "always" }
+        ]
+      },
+      "executeBatch((address,uint256,bytes)[] calls)": {
+        "intent": "Execute Atomic Vault Batch",
+        "interpolatedIntent": "Execute batched vault transactions",
+        "fields": [
+          { "path": "calls.[].target", "label": "Batch Target", "format": "addressName", "visible": "always" },
+          { "path": "calls.[].value", "label": "Batch Value", "format": "amount", "visible": "always" },
+          { "path": "calls.[].data", "label": "Batch Calldata", "format": "raw", "visible": "always" }
+        ]
+      },
+      "proposeIdentityRotation(bytes32 newIdCom)": {
+        "intent": "Propose 48h Identity Rotation",
+        "interpolatedIntent": "Schedule 48h rotation to commitment {newIdCom}",
+        "fields": [
+          { "path": "newIdCom", "label": "New PQ Commitment", "format": "raw", "visible": "always" }
+        ]
+      },
+      "confirmIdentityRotation()": {
+        "intent": "Confirm Identity Rotation",
+        "interpolatedIntent": "Activate pending PQ identity and increment authEpoch",
+        "fields": []
+      },
+      "cancelIdentityRotation()": {
+        "intent": "Cancel Identity Rotation",
+        "interpolatedIntent": "Cancel pending PQ identity rotation",
+        "fields": []
+      },
+      "proposeValidatorUpgrade(address newValidator,bytes32 newIdCom)": {
+        "intent": "Propose 48h Validator Upgrade",
+        "interpolatedIntent": "Schedule 48h upgrade to validator {newValidator}",
+        "fields": [
+          { "path": "newValidator", "label": "New Validator", "format": "addressName", "visible": "always" },
+          { "path": "newIdCom", "label": "New PQ Commitment", "format": "raw", "visible": "always" }
+        ]
+      },
+      "confirmValidatorUpgrade()": {
+        "intent": "Confirm Validator Upgrade",
+        "interpolatedIntent": "Activate pending PQ validator and increment authEpoch",
+        "fields": []
+      },
+      "cancelValidatorUpgrade()": {
+        "intent": "Cancel Validator Upgrade",
+        "interpolatedIntent": "Cancel pending PQ validator upgrade",
+        "fields": []
+      },
+      "proposeGuardianUpdate(address newGuardian)": {
+        "intent": "Propose 48h Guardian Update / Quantum Sunset",
+        "interpolatedIntent": "Schedule 48h guardian change to {newGuardian}",
+        "fields": [
+          { "path": "newGuardian", "label": "New Guardian (0x0 = Pure PQ)", "format": "addressName", "visible": "always" }
+        ]
+      },
+      "confirmGuardianUpdate()": {
+        "intent": "Confirm Guardian Update / Quantum Sunset",
+        "interpolatedIntent": "Activate pending guardian policy and increment authEpoch",
+        "fields": []
+      },
+      "cancelGuardianUpdate()": {
+        "intent": "Cancel Guardian Update",
+        "interpolatedIntent": "Cancel pending guardian update",
+        "fields": []
+      },
+      "setPaused(bool _paused)": {
+        "intent": "Set Vault Emergency Pause",
+        "interpolatedIntent": "Set vault pause status to {_paused}",
+        "fields": [
+          { "path": "_paused", "label": "Paused", "format": "raw", "visible": "always" }
+        ]
+      },
+      "invalidateSignatures()": {
+        "intent": "Invalidate Prior Signatures",
+        "interpolatedIntent": "Advance the vault authorization epoch",
+        "fields": []
+      }
+    }
+  }
+}

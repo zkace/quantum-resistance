@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ZK-ACE v2 | Post-Quantum Modular EVM Wallets</title>
-<meta name="description" content="Formally verified modular ERC-4337 v0.7 post-quantum smart accounts powered by SPHINCS- C7 (~106k gas verify, 258,913 handleOps), optional 2-of-2 EIP-712 Hybrid Hardware Guardian + 48h Quantum Sunset, authEpoch replay defense, and True-ZK STARK v2.">
+<meta name="description" content="ZK-ACE v2 preview. Explore a Safe transaction guard, an ERC-4337 account, a read-only scanner and the limits of 56 Lean model theorems and 25 symbolic checks.">
 
 <!-- Fonts -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -137,7 +137,7 @@ nav {
 .hero-badge::before {
   content: ''; width: 6px; height: 6px; border-radius: 50%;
   background: var(--cyan); box-shadow: 0 0 8px var(--cyan);
-  animation: pulse 2s ease-in-out infinite;
+  animation: pulse 2s ease-in-out 2;
 }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
@@ -354,13 +354,28 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 
 #lattice-canvas { position: absolute; inset: 0; opacity: 0.35; }
 
-.reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.65s var(--ease), transform 0.65s var(--ease); }
-.reveal.visible { opacity: 1; transform: translateY(0); }
+.motion .reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.65s var(--ease), transform 0.65s var(--ease); }
+.motion .reveal.visible, .motion .reveal:focus-within { opacity: 1; transform: translateY(0); }
 
+html { scroll-padding-top: 6rem; }
+:focus-visible { outline: 3px solid var(--cyan); outline-offset: 3px; }
+#motion { position: absolute; bottom: .6rem; right: 1rem; z-index: 3; padding: .5rem; background: var(--bg); color: var(--cyan); border: 1px solid var(--border); border-radius: .35rem; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .motion .reveal { opacity: 1; transform: none; }
+}
+@media (max-width: 1220px) {
+  html { scroll-padding-top: 1rem; }
+  nav { position: static; padding: 1rem; flex-wrap: wrap; gap: .75rem; }
+  .nav-links { order: 3; flex-basis: 100%; flex-wrap: wrap; gap: .5rem 1rem; }
+  .nav-links a { display: inline-block; padding: .25rem 0; }
+  .hero { min-height: auto; }
+  .hero-content { min-width: 0; overflow-wrap: anywhere; }
+  .hero-stats, .footer-links { flex-wrap: wrap; }
+}
 @media (max-width: 900px) {
-  nav { padding: 1rem 1.5rem; }
-  .nav-links { display: none; }
-  .hero { padding: 7rem 1.5rem 3rem; min-height: auto; }
+  .hero { padding: 3rem 1.5rem 3rem; min-height: auto; }
   section, .problem-section { padding: 4rem 1.5rem; }
   .problem-grid, .audit-grid { grid-template-columns: 1fr; gap: 2rem; }
   .flow-steps, .specs-grid { grid-template-columns: 1fr 1fr; }
@@ -381,10 +396,10 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 <nav>
   <div class="nav-logo">ZK<span>-</span>ACE <span class="nav-ver">v2</span></div>
   <ul class="nav-links">
+    <li><a href="/scanner.html">Quantum X-Ray</a></li>
     <li><a href="#benchmarks">Benchmarks</a></li>
     <li><a href="#how-it-works">Architecture</a></li>
     <li><a href="/verification.html">Formal Proofs</a></li>
-    <li><a href="#audit">v1→v2 Audit</a></li>
     <li><a href="#deployment">Contracts</a></li>
     <li><a href="/faq.html">FAQ</a></li>
     <li><a href="/md.html">Guide</a></li>
@@ -394,7 +409,8 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 
 <!-- HERO -->
 <section class="hero">
-  <canvas id="lattice-canvas" class="hero-canvas"></canvas>
+  <canvas id="lattice-canvas" class="hero-canvas" aria-hidden="true"></canvas>
+  <button type="button" id="motion" hidden>Pause animation</button>
   <div class="hero-gradient"></div>
   <div class="hero-gradient-2"></div>
 
@@ -402,38 +418,35 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
     <div class="hero-badge">ZK-ACE v2 · Preview Only (Mainnet Deploy Pending · Pre-Audit) · Deposits Disabled</div>
     <h1>Post-quantum<br>modular wallets for <em>EVM</em></h1>
     <p class="hero-sub">
-      ZK-ACE v2 is a formally verified modular ERC-4337 v0.7 smart account verified across
-      <strong>37 Lean 4 theorems</strong> (0&nbsp;<code>sorry</code>, 0&nbsp;custom axioms) and
-      <strong>20 Halmos Z3 Cancun bytecode proofs</strong>. By default it verifies stateless hash-based
-      <strong>SPHINCS⁻ C7</strong> (ERC-7913, NIST PQ Category 1) in <strong>~106k gas</strong>
-      (<strong>258,913 gas</strong> fork EntryPoint v0.7 <code>handleOps</code>, 3.7 KB), with optional
-      <strong>2-of-2 Hybrid Hardware Guardian</strong> (EIP-712 typed signing + 48-hour Quantum Sunset &amp; <code>authEpoch</code> replay immunity) and
-      48-hour timelocked upgrades to <strong>True-ZK STARK v2</strong> or future EIP PQ precompiles.
-      <strong>All mainnet networks are currently preview-only; do not send real funds.</strong>
+      ZK-ACE v2 combines a <strong>Safe transaction guard</strong> for existing multisigs with a modular ERC-4337 v0.7 account. Local verification covers
+      <strong>56 Lean 4 theorems</strong> (0&nbsp;<code>sorry</code>, 0&nbsp;custom axioms) and
+      <strong>25 Halmos symbolic checks</strong> on compiled test harnesses. The default validator uses
+      <strong>SPHINCS⁻ C7</strong> (ERC-7913, Category 1 design target). Historical tests measured about 106k gas for verification and 258,913 gas for an EntryPoint operation.
+      <strong>All mainnet networks are in preview. Do not send real funds.</strong>
     </p>
     <div class="hero-actions">
-      <a href="https://vault.zkace.io" class="btn-primary">Open Vault Preview &nearr;</a>
-      <a href="/verification.html" class="btn-secondary">Formal Proofs (Lean 4 + Halmos) &nearr;</a>
-      <a href="#audit" class="btn-secondary">Read v1→v2 Audit &darr;</a>
+      <a href="/scanner.html#trial" class="btn-primary">Try a sample Safe &nearr;</a>
+      <a href="/verification.html" class="btn-secondary">Formal Proofs (56 Lean + 25 Halmos) &nearr;</a>
+      <a href="https://vault.zkace.io" class="btn-secondary">Vault Preview &nearr;</a>
       <a href="https://arxiv.org/abs/2603.07974" class="btn-secondary" target="_blank">Paper (arXiv) &nearr;</a>
     </div>
 
     <div class="hero-metrics">
       <div class="metric">
-        <span class="metric-value accent">37 + 15</span>
-        <span class="metric-label">Lean 4 + Halmos Proofs (0 Axioms)</span>
+        <span class="metric-value accent">56 + 25</span>
+        <span class="metric-label">Lean model theorems + symbolic checks</span>
       </div>
       <div class="metric">
-        <span class="metric-value">258,913</span>
-        <span class="metric-label">Fork EntryPoint v0.7 Gas</span>
+        <span class="metric-value">265,843</span>
+        <span class="metric-label">Historical Safe v1.4.1 fork gas</span>
       </div>
       <div class="metric">
         <span class="metric-value">3,704 B</span>
-        <span class="metric-label">Signature Size (23&times; smaller)</span>
+        <span class="metric-label">C7 signature size</span>
       </div>
       <div class="metric">
-        <span class="metric-value">2-of-2</span>
-        <span class="metric-label">Optional HW Guardian + Sunset</span>
+        <span class="metric-value">Same Safe</span>
+        <span class="metric-label">Proposed transaction Guard</span>
       </div>
     </div>
   </div>
@@ -446,27 +459,27 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
       <h3>The Problem</h3>
       <div class="problem-item">
         <h4>ECDSA breaks completely under Shor's algorithm</h4>
-        <p>Every standard EOA and ECDSA smart account exposes its public key on-chain on its first outgoing transaction. A cryptographically relevant quantum computer recovers the private key in polynomial time.</p>
+        <p>Public ECDSA signatures can reveal public keys. Nonces are only an activity indicator. A full assessment must include off-chain signatures, modules and contract owners.</p>
       </div>
       <div class="problem-item">
         <h4>Naive EVM post-quantum schemes are slow or rigid</h4>
         <p>Solidity lattice verifiers (ML-DSA-44 at ~1.23M gas, ETHFALCON at ~1.4&ndash;1.8M gas) and STARK verifiers (~3.9M&ndash;10.5M gas) are expensive per transaction. Worse, immutable account verifiers force users to migrate funds whenever better cryptography or native EIP precompiles ship.</p>
       </div>
       <div class="problem-item">
-        <h4>v1 STARK prototypes hid catastrophic bugs</h4>
-        <p>Our internal review of ZK-ACE v1 exposed a non-blinded trace leaking private keys after a single transaction, a <code>uint64</code> CRT proof forgery, an unverified FRI root, 64-bit PQ secret entropy, and reverting validation that broke ERC-4337 bundlers.</p>
+        <h4>Retired deployments</h4>
+        <p>The earlier v1 prototypes are unsafe. Do not use them. This v2 preview is for testing and independent review.</p>
       </div>
     </div>
 
     <div class="solution-side reveal">
       <h3>The ZK-ACE v2 Architecture</h3>
       <div class="solution-item">
-        <h4>SPHINCS⁻ C7 default: ~106k gas, formally verified in Lean 4</h4>
-        <p>Built on the Ethereum Foundation PQ team's WOTS+C / FORS+C parameter set (<code>n=16, h=24, d=2, a=16, k=8, w=8</code>, NIST PQ Category 1 &mdash; 128-bit classical / 64-bit Grover query depth matching FIPS 205 SLH-DSA-128 &amp; AES-128). Disjoint <code>H_msg</code> protocol domains prevent ERC-7913 oracle confusion at zero extra gas, verifying in <strong>258,913 gas</strong> end-to-end through EntryPoint v0.7 and backed by <a href="/verification.html">42 Lean 4 theorems (0 custom axioms) + 20 Halmos Z3 bytecode proofs</a>, M-of-N PQ multisig/social recovery, and zero-network air-gapped offline signing.</p>
+        <h4>SPHINCS⁻ C7 default: ~106k gas, modeled in Lean 4</h4>
+        <p>Built on the Ethereum Foundation PQ team's WOTS+C / FORS+C parameter set (<code>n=16, h=24, d=2, a=16, k=8, w=8</code>, Category 1 design target &mdash; 128-bit classical / 64-bit Grover query depth matching FIPS 205 SLH-DSA-128 &amp; AES-128). Disjoint <code>H_msg</code> protocol domains prevent ERC-7913 oracle confusion at zero extra gas, verifying in <strong>258,913 gas</strong> end-to-end through EntryPoint v0.7 and backed by <a href="/verification.html">56 Lean 4 theorems (0 custom axioms) + 25 Halmos Z3 bytecode proofs</a>, M-of-N PQ multisig/social recovery, and zero-network air-gapped offline signing.</p>
       </div>
       <div class="solution-item">
-        <h4>Optional 2-of-2 EIP-712 Hardware Guardian + 48h Quantum Sunset</h4>
-        <p>Protect against both browser/OS malware <em>and</em> future quantum computers simultaneously: pair your PQ root with a Ledger/hardware wallet signing human-readable <strong>EIP-712</strong> typed data (requiring <strong>both</strong> signatures on-chain), and sunset back to Pure PQ (<code>guardian = address(0)</code>) via a 48-hour timelock whenever quantum risk materializes. A monotonic <code>authEpoch</code> automatically invalidates every prior-epoch PQ signature on sunset or explicit <code>invalidateSignatures()</code>.</p>
+        <h4>Zero-Migration Post-Quantum Safe Deadbolt (<code>ZkAceSafeGuard</code>)</h4>
+        <p>The Guard targets the Safe v1.3, v1.4 and v1.5 transaction hook. Active configurations add a single-signer or threshold approval to Safe owner transactions. Modules require separate review. A previous Safe v1.4.1 fork test measured 265,843 gas for atomic execution. <a href="/scanner.html">Inspect reported Safe settings &nearr;</a></p>
       </div>
       <div class="solution-item">
         <h4>Modular 48h <code>IPqValidator</code> upgrades + Universal CREATE2</h4>
@@ -480,9 +493,9 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 <section id="benchmarks">
   <span class="section-label">2026 Post-Quantum EVM Benchmarks</span>
   <h2 class="section-title">Fastest hash-based verification on EVM</h2>
-  <p class="section-desc">Honest apples-to-apples comparison of post-quantum authorization schemes verifiable on today's EVM without hard forks or custom precompiles.</p>
+  <p class="section-desc">Historical project and third-party estimates. Test environments differ. These figures are not current fee quotes.</p>
 
-  <div style="overflow-x:auto;-webkit-overflow-scrolling:touch">
+  <div role="region" tabindex="0" aria-label="Benchmark results" style="overflow-x:auto;-webkit-overflow-scrolling:touch">
     <table class="bench-table reveal">
       <thead>
         <tr>
@@ -497,15 +510,15 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
       <tbody>
         <tr class="highlight">
           <td><strong>ZK-ACE v2 · SPHINCS⁻ C7</strong> (ERC-7913 · Lean 4 + Halmos)</td>
-          <td>Hash-only (Keccak-256 · NIST Cat-1 PQ)</td>
+          <td>Hash-only (Keccak-256 · Category 1 target)</td>
           <td><strong>~106k</strong></td>
           <td><strong>258,913</strong> (fork)</td>
           <td><strong>3,704 B</strong> (+65 B hybrid)</td>
-          <td><span class="pill pill-amber">Preview · Formally Verified</span></td>
+          <td><span class="pill pill-amber">Preview · Model checks</span></td>
         </tr>
         <tr>
           <td>SPHINCS⁻ C13 (Verity / Lean 4 verified)</td>
-          <td>Hash-only (Keccak-256 · NIST Cat-1 PQ)</td>
+          <td>Hash-only (Keccak-256 · Category 1 target)</td>
           <td>~105k&ndash;127k</td>
           <td>~265k&ndash;290k</td>
           <td>3,688&ndash;3,704 B</td>
@@ -553,7 +566,7 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
         </tr>
         <tr class="deprecated">
           <td>ZK-ACE v1 (DEPRECATED)</td>
-          <td>Broken non-ZK 32-row STARK + CRT bug</td>
+          <td>Retired prototype</td>
           <td>10,460,000</td>
           <td>11.45M&ndash;12.50M</td>
           <td>85,248 B</td>
@@ -567,8 +580,8 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 <!-- ARCHITECTURE / HOW IT WORKS -->
 <section id="how-it-works">
   <span class="section-label">Architecture</span>
-  <h2 class="section-title">Four steps, zero elliptic curves</h2>
-  <p class="section-desc">All key derivation, signing, and proving execute inside an isolated browser Web Worker and are zeroized on lock.</p>
+  <h2 class="section-title">How a v2 account authorizes a call</h2>
+  <p class="section-desc">Phrase-based signing and proving run in a browser worker. Locking clears session buffers and terminates the worker. Browser and clipboard copies may remain.</p>
 
   <div class="flow-steps reveal">
     <div class="flow-step">
@@ -586,13 +599,13 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
     <div class="flow-step">
       <div class="flow-step-num">Step 03</div>
       <h4>Epoch- &amp; Domain-Bound Auth</h4>
-      <p>For each ERC-4337 v0.7 UserOp (or EIP-1271 signature), the worker binds <code>address(this)</code>, <code>guardian</code>, <code>authEpoch</code>, <code>block.chainid</code>, <code>zkNonce</code>, and <code>userOpHash</code> under disjoint <code>H_msg</code> protocol tags.</p>
+      <p>A UserOp binds the account, guardian, authorization epoch and operation hash. Its PQ check also uses the chain and vault counter. An EIP-1271 message uses a separate domain, guardian, epoch and digest. It does not spend the UserOp counter.</p>
       <code>pqMsg = keccak256("ZK-ACE:ACCOUNT-OP:v2", account, guardian, authEpoch, userOpHash)</code>
     </div>
     <div class="flow-step">
       <div class="flow-step-num">Step 04</div>
       <h4>Verify &amp; Upgrade</h4>
-      <p><code>ZkAceAccountV2</code> verifies via its active <code>IPqValidator</code> (~106k gas), optionally verifies EIP-712 hardware cosigning, increments <code>zkNonce</code>, and executes. Rotate keys, bump <code>authEpoch</code>, or swap validators anytime.</p>
+      <p>The vault checks PQ authorization and, in Hybrid mode, an ECDSA guardian signature over a typed hash and counters. Rotation, validator upgrades and guardian changes have 48-hour timelocks. Keep the original address and network with your recovery information.</p>
       <code>validator.verify(idCom, pqMsg, zkNonce, chainId, sig)</code>
     </div>
   </div>
@@ -602,23 +615,23 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 <section id="specs">
   <span class="section-label">Technical Specifications</span>
   <h2 class="section-title">Engineered from first principles</h2>
-  <p class="section-desc">Mechanically verified across <a href="/verification.html">42 Lean 4 theorems (0 custom axioms) + 25-check Source Sync Gate + 20 Halmos Z3 Cancun bytecode proofs</a>, plus 36 Rust/Signer/WASM tests, 114 Foundry differential, M-of-N multisig &amp; 128k-call stateful v2 invariant tests, SDK &amp; Vault security tests, and live EntryPoint v0.7 Arbitrum One fork transactions.</p>
+  <p class="section-desc">Local checks include <a href="/verification.html">56 Lean model theorems, 37 selected source checks and 25 Halmos symbolic tests</a>. Foundry passed 120 tests with two chain-specific skips. The Rust workspace passed 42 tests.</p>
 
   <div class="specs-grid reveal">
     <div class="spec-card">
       <h4>Default Validator</h4>
       <div class="spec-value">SPHINCS⁻ C7</div>
-      <p>Pure Keccak-256 WOTS+C / FORS+C (<code>n=16, h=24, d=2, a=16, k=8, w=8, l=43</code>, NIST Cat-1 PQ). Dedicated zeroized <code>sk_prf</code>, disjoint <code>H_msg</code> protocol tags, 141 KB WASM, ERC-7913 compliant.</p>
+      <p>Pure Keccak-256 WOTS+C / FORS+C (<code>n=16, h=24, d=2, a=16, k=8, w=8, l=43</code>, Category 1 target). Dedicated zeroized <code>sk_prf</code>, disjoint <code>H_msg</code> protocol tags, 134,440 bytes WASM, ERC-7913 compliant.</p>
     </div>
     <div class="spec-card">
       <h4>Formal Verification</h4>
-      <div class="spec-value">Lean 4 + Halmos</div>
-      <p><a href="/verification.html">42 Lean 4.36.0 theorems</a> (0 <code>sorry</code>, 0 custom axioms) + 25-check Source Sync Gate + 20/20 Halmos Z3 bytecode proofs (incl. M-of-N <code>PqMultisigValidator</code>) + 128k-call stateful v2 invariant fuzzing.</p>
+      <div class="spec-value">56 Lean + 25 Z3</div>
+      <p><a href="/verification.html">Read the statements and assumptions.</a> The 56 theorem reports use only standard Lean axioms. Symbolic checks exercise local harnesses with mock validators and a simulated Safe.</p>
     </div>
     <div class="spec-card">
       <h4>Custody Modes</h4>
       <div class="spec-value">Pure PQ &amp; 2-of-2</div>
-      <p>Choose Pure Post-Quantum or 2-of-2 Hybrid (SPHINCS⁻ C7 + human-readable <strong>EIP-712</strong> Hardware ECDSA via EIP-1193), with 48-hour Quantum Sunset back to <code>guardian = address(0)</code> and instant <code>invalidateSignatures()</code>.</p>
+      <p>Hybrid mode adds a guardian signature to PQ authorization. An injected wallet signs <strong>EIP-712</strong> hashes and counters. No hardware combination is verified here. Returning to pure PQ requires both factors to propose and confirm the change after 48 hours.</p>
     </div>
     <div class="spec-card">
       <h4>Optional ZK Module</h4>
@@ -633,48 +646,19 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
     <div class="spec-card">
       <h4>Audit Status</h4>
       <div class="spec-value">Pre-Audit</div>
-      <p>Mechanically verified in Lean 4 &amp; Halmos with all internal v1 &amp; v2 adversarial audit findings fixed and regression-tested, but ZK-ACE v2 has not yet undergone an independent third-party audit.</p>
+      <p>Selected properties have model proofs and compiled checks. ZK-ACE v2 still needs an independent third-party review.</p>
     </div>
   </div>
 </section>
 
-<!-- V1 -> V2 SECURITY AUDIT & POSTMORTEM -->
 <section id="audit">
-  <span class="section-label">Transparency &amp; Security Postmortem</span>
-  <h2 class="section-title">What we broke in v1 &mdash; and fixed in v2</h2>
-  <p class="section-desc">Before shipping v2, we performed an adversarial review of the original ZK-ACE v1 codebase and reproduced every vulnerability with live exploits. Every single issue below is fixed and regression-tested in v2.</p>
-
+  <span class="section-label">Independent review</span>
+  <h2 class="section-title">What can you verify today?</h2>
+  <p class="section-desc">Try the preview with public examples. No signing, wallet or funds are needed.</p>
   <div class="audit-grid reveal">
-    <div class="audit-card">
-      <span class="audit-badge badge-critical">Critical v1 Bug · Fixed in v2</span>
-      <h4>1. Non-ZK trace leaked private keys after 1 tx</h4>
-      <p>The original prover did not provide witness privacy. The v2 research prover adds randomized blinding.</p>
-    </div>
-    <div class="audit-card">
-      <span class="audit-badge badge-critical">Critical v1 Bug · Fixed in v2</span>
-      <h4>2. <code>_writeLE64</code> CRT universal proof forgery</h4>
-      <p>The original verifier did not enforce canonical field encodings. The v2 verifier rejects noncanonical inputs.</p>
-    </div>
-    <div class="audit-card">
-      <span class="audit-badge badge-critical">Critical v1 Bug · Fixed in v2</span>
-      <h4>3. Unverified <code>friRoot</code> &amp; 64-bit PQ secret</h4>
-      <p>The v2 implementation strengthens transcript consistency checks and raises witness entropy.</p>
-    </div>
-    <div class="audit-card">
-      <span class="audit-badge badge-resolved">High v1 Bugs · Fixed in v2</span>
-      <h4>4. ERC-4337 bundlers, immutable verifier &amp; factory DoS</h4>
-      <p>v1 reverted inside <code>_validateSignature</code> (causing Pimlico <code>AA23</code> failures), reverted on duplicate factory <code>createAccount</code> (front-runnable <code>AA13</code> DoS), and locked <code>verifier</code> as <code>immutable</code>. <strong>v2 fix:</strong> Non-reverting <code>try/catch</code> returning <code>SIG_VALIDATION_FAILED (1)</code>, idempotent CREATE2 factory, and 48h timelocked <code>IPqValidator</code> upgrades.</p>
-    </div>
-    <div class="audit-card">
-      <span class="audit-badge badge-resolved">High v1 Bugs · Fixed in v2</span>
-      <h4>5. Vault UX &amp; Browser Hardening</h4>
-      <p>v1 froze the browser main thread, displayed ERC-20s that couldn't be sent, rendered plaintext address inside a fake QR box, used <code>window.prompt()</code> for seed rotation, and hardcoded 15M gas. <strong>v2 fix:</strong> Web Worker isolation, zero-<code>innerHTML</code> Canvas QR codes, strict CSP, zero external vault fonts, EIP-712 hardware cosigning, 15m idle auto-lock, 45s clipboard auto-clear, fresh pre-sign on-chain sync, and inline modals with Cancel &amp; <code>invalidateSignatures()</code>.</p>
-    </div>
-    <div class="audit-card">
-      <span class="audit-badge badge-resolved">Documentation Audit · Fixed in v2</span>
-      <h4>6. Honest benchmarks &amp; zero contradictions</h4>
-      <p>Removed inaccurate claims (&ldquo;500M+ gas ML-DSA&rdquo;, &ldquo;SPHINCS+ is stateful&rdquo;, contradicting multi-chain address statements). All gas figures, signature/proof byte sizes, and pre-audit disclaimers now reflect direct measurements.</p>
-    </div>
+    <div class="audit-card"><h4>Safe treasury teams</h4><p><a href="/scanner.html#trial">Open a sample Safe</a> and compare owner activity, module visibility and Guard status. Compare an unsigned file with a teammate. This independent page has no Safe listing or wallet connection.</p></div>
+    <div class="audit-card"><h4>Account developers</h4><p>Use the <a href="https://vault.zkace.io/#trial">vault’s public C7 example</a> to check the browser verifier and see how operation receipts differ from bundle status.</p></div>
+    <div class="audit-card"><h4>Reviewers</h4><p><a href="/verification.html">Inspect the public v2 checks</a>. The models have assumptions. Gas and timing figures are historical. Independent review is still required.</p></div>
   </div>
 </section>
 
@@ -682,9 +666,9 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 <section id="deployment">
   <span class="section-label">Network Readiness &amp; Deterministic Contracts</span>
   <h2 class="section-title">Mainnet networks are currently Preview Only</h2>
-  <p class="section-desc">ZK-ACE v2 uses Nick's universal CREATE2 deployer (<code>0x4e59b44847b379578588920ca78fbf26c0b4956c</code>) for identical addresses across chains. Read-only RPC checks confirm <code>EntryPoint v0.7</code> and the CREATE2 deployer are live on all four networks, while the v2 factory and validators are <strong>not yet deployed on mainnet</strong>. The vault app fails closed and hides deposit addresses, QR codes, Receive, and Send on every preview-only network.</p>
+  <p class="section-desc">Addresses below are local predictions using the deterministic deployer <code>0x4e59b44847b379578588920ca78fbf26c0b4956c</code>. Network labels describe the preview release. They do not show real-time RPC results.</p>
 
-  <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:2rem">
+  <div role="region" tabindex="0" aria-label="Network preview status" style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:2rem">
     <table class="contracts-table reveal">
       <thead>
         <tr>
@@ -699,36 +683,36 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
         <tr>
           <td><strong>Arbitrum One</strong></td>
           <td class="addr">42161</td>
-          <td><span class="chain"><span class="chain-dot"></span> Bytecode Verified</span></td>
-          <td><span class="chain"><span class="chain-dot red"></span> Not Deployed Yet</span></td>
+          <td><span class="chain"><span class="chain-dot"></span> Requires RPC check</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Release pending</span></td>
           <td><span class="pill pill-red">Preview Only · Deposits Disabled</span></td>
         </tr>
         <tr>
           <td><strong>Base</strong></td>
           <td class="addr">8453</td>
-          <td><span class="chain"><span class="chain-dot"></span> Bytecode Verified</span></td>
-          <td><span class="chain"><span class="chain-dot red"></span> Not Deployed Yet</span></td>
+          <td><span class="chain"><span class="chain-dot"></span> Requires RPC check</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Release pending</span></td>
           <td><span class="pill pill-red">Preview Only · Deposits Disabled</span></td>
         </tr>
         <tr>
           <td><strong>OP Mainnet</strong></td>
           <td class="addr">10</td>
-          <td><span class="chain"><span class="chain-dot"></span> Bytecode Verified</span></td>
-          <td><span class="chain"><span class="chain-dot red"></span> Not Deployed Yet</span></td>
+          <td><span class="chain"><span class="chain-dot"></span> Requires RPC check</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Release pending</span></td>
           <td><span class="pill pill-red">Preview Only · Deposits Disabled</span></td>
         </tr>
         <tr>
           <td><strong>Ethereum</strong></td>
           <td class="addr">1</td>
-          <td><span class="chain"><span class="chain-dot"></span> Bytecode Verified</span></td>
-          <td><span class="chain"><span class="chain-dot red"></span> Not Deployed Yet</span></td>
+          <td><span class="chain"><span class="chain-dot"></span> Requires RPC check</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Release pending</span></td>
           <td><span class="pill pill-red">Preview Only · Deposits Disabled</span></td>
         </tr>
       </tbody>
     </table>
   </div>
 
-  <div style="overflow-x:auto;-webkit-overflow-scrolling:touch">
+  <div role="region" tabindex="0" aria-label="Predicted contract addresses" style="overflow-x:auto;-webkit-overflow-scrolling:touch">
     <table class="contracts-table reveal">
       <thead>
         <tr>
@@ -743,25 +727,37 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
           <td><strong>SphincsC7Validator</strong> (ERC-7913)</td>
           <td class="addr">0x5509c61adFE7Fe3af7086a8cc3f62189650E1f09</td>
           <td class="addr">0x0d6e4cc1...654b5b02</td>
-          <td><span class="chain"><span class="chain-dot red"></span> Pending Mainnet Deploy (Fork-Tested)</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Release pending · Historical fork test</span></td>
         </tr>
         <tr>
           <td><strong>StarkVerifierV2</strong></td>
           <td class="addr">0xC37987EF8ce4C1c76F65AF9E4Ee1bcDF7cC23a6B</td>
           <td class="addr">0x2692f292...4d85c54</td>
-          <td><span class="chain"><span class="chain-dot red"></span> Pending Mainnet Deploy (Fork-Tested)</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Release pending · Historical fork test</span></td>
+        </tr>
+        <tr>
+          <td><strong>PqMultisigValidator</strong> (M-of-N)</td>
+          <td class="addr">0xa56De45004c9b331D61ef9b467BB8703321c0488</td>
+          <td class="addr">0x2bf4f66e...53ebc10</td>
+          <td><span class="chain"><span class="chain-dot red"></span> Release pending · Historical fork test</span></td>
+        </tr>
+        <tr>
+          <td><strong>ZkAceSafeGuard</strong> (Safe v1.3/1.4/1.5)</td>
+          <td class="addr">0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D</td>
+          <td class="addr">0xe711bfec...888f7bf0</td>
+          <td><span class="chain"><span class="chain-dot red"></span> Release pending · Historical Safe v1.4.1 fork test</span></td>
         </tr>
         <tr>
           <td><strong>ZkAceAccountFactoryV2</strong></td>
           <td class="addr">0xb50fd0d82bACf10554884Cf83280457629a089C4</td>
           <td class="addr">0xad70f27c...264cffc</td>
-          <td><span class="chain"><span class="chain-dot red"></span> Pending Mainnet Deploy (Fork-Tested)</span></td>
+          <td><span class="chain"><span class="chain-dot red"></span> Release pending · Historical fork test</span></td>
         </tr>
         <tr>
           <td><strong>EntryPoint v0.7</strong></td>
           <td class="addr">0x0000000071727De22E5E9d8BAf0edAc6f37da032</td>
           <td class="addr">0x8db5ff69...582fc58</td>
-          <td><span class="chain"><span class="chain-dot"></span> Live &amp; Verified on All 4 Chains</span></td>
+          <td><span class="chain"><span class="chain-dot"></span> External dependency · check per chain</span></td>
         </tr>
       </tbody>
     </table>
@@ -769,8 +765,8 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 
   <div class="notice-box reveal">
     <strong>Do Not Send Real Funds Yet &middot; Deprecation Warning (v1 Contracts):</strong>
-    ZK-ACE v2 mainnet contracts have <strong>not yet been deployed</strong>; all four networks above are strictly <strong>Preview Only</strong> and the vault app fails closed (hiding deposit addresses, QR codes, Receive, and Send) until exact runtime bytecode is verified on-chain.
-    Earlier May 2026 v1 contracts (Arbitrum <code>0x7b57...2809</code>, Base <code>0x4EfA...DaB1</code>, Optimism <code>0x85C9...57A8</code>) are <strong>DEPRECATED AND UNSAFE</strong> due to the non-ZK trace leak and CRT verifier bug documented above. ZK-ACE v2 remains <strong>pre-audit</strong> software.
+    Treat all four networks as <strong>Preview Only</strong>. The vault checks the selected chain, expected runtime hashes, factory settings and the active account before showing deposit details or enabling operations. A successful check alone does not establish readiness for real assets.
+    Earlier v1 contracts are <strong>deprecated and unsafe</strong>. Do not use them.
   </div>
 </section>
 
@@ -778,12 +774,12 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 <section class="cta-section">
   <div class="cta-glow"></div>
   <span class="section-label">Explore ZK-ACE v2</span>
-  <h2 class="section-title" style="font-style:italic">Fast enough for today.<br>Safe enough for tomorrow.</h2>
-  <p class="section-desc">Inspect the Rust/WASM SPHINCS⁻ C7 signer &amp; True-ZK STARK v2 prover, read our v1→v2 security postmortem, or test local Web Worker key derivation in the preview-only vault app (deposits disabled until mainnet deployment).</p>
+  <h2 class="section-title" style="font-style:italic">Evaluate the preview.<br>Review the evidence.</h2>
+  <p class="section-desc">Review the v2 model assumptions or try an example with no wallet and no funds. All public networks remain preview only.</p>
   <div style="display:flex;gap:1rem;justify-content:center;flex-wrap:wrap">
-    <a href="https://vault.zkace.io" class="btn-primary">Open Vault Preview &nearr;</a>
+    <a href="/scanner.html" class="btn-primary">Safe Quantum X-Ray Scanner &nearr;</a>
     <a href="/verification.html" class="btn-secondary">Formal Verification Proofs</a>
-    <a href="/faq.html" class="btn-secondary">Read FAQ</a>
+    <a href="https://vault.zkace.io" class="btn-secondary">Vault Preview &nearr;</a>
     <a href="https://github.com/zkace/quantum-resistance" class="btn-secondary" target="_blank">View on GitHub &nearr;</a>
   </div>
 </section>
@@ -794,6 +790,7 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
     &copy; 2026 ZK-ACE &middot; Pre-Audit v2 &middot; Research Foundation <a href="https://arxiv.org/abs/2603.07974" target="_blank">arXiv:2603.07974</a>
   </div>
   <ul class="footer-links">
+    <li><a href="/scanner.html">Quantum X-Ray</a></li>
     <li><a href="https://vault.zkace.io">Vault Preview</a></li>
     <li><a href="/verification.html">Formal Verification</a></li>
     <li><a href="/faq.html">FAQ</a></li>
@@ -804,12 +801,23 @@ footer .footer-links a { font-size: 0.8rem; color: var(--text-dim); }
 </footer>
 
 <script>
-const reveals = document.querySelectorAll('.reveal');
-const observer = new IntersectionObserver((entries) => {
-  entries.forEach(e => { if (e.isIntersecting) e.target.classList.add('visible'); });
-}, { threshold: 0.12 });
-reveals.forEach(r => observer.observe(r));
+const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+if (!motion.matches && 'IntersectionObserver' in window) {
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('visible');
+        observer.unobserve(entry.target);
+      }
+    }
+  });
+  document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+  document.documentElement.classList.add('motion');
+}
 
+const toggle = document.getElementById('motion');
+let paused = motion.matches;
+let frame;
 const canvas = document.getElementById('lattice-canvas');
 const ctx = canvas.getContext('2d');
 let W, H, points = [], mouse = { x: -1000, y: -1000 };
@@ -857,12 +865,22 @@ function draw() {
     ctx.fillStyle = `rgba(0,240,255,${0.15 + glow * 0.5})`;
     ctx.fill();
   }
-  requestAnimationFrame(draw);
+  if (!paused) frame = requestAnimationFrame(draw);
 }
 document.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
-window.addEventListener('resize', resize);
-resize();
-draw();
+function renderMotion() {
+  cancelAnimationFrame(frame);
+  toggle.textContent = paused ? 'Play animation' : 'Pause animation';
+  resize();
+  draw();
+}
+if (ctx) {
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => { paused = !paused; renderMotion(); });
+  motion.addEventListener('change', () => { paused = motion.matches; renderMotion(); });
+  window.addEventListener('resize', renderMotion);
+  renderMotion();
+}
 </script>
 
 </body>

@@ -44,7 +44,7 @@ pub fn find_count(
     tree: u64,
     kp: u32,
     msg_hash: U256,
-) -> Result<(u32, U256, [u8; L]), String> {
+) -> Result<(u32, U256, [u8; L]), &'static str> {
     let adrs = hash::make_adrs(layer, tree, 0, kp, 0, 0);
     let mut buf = [0u8; 128];
     hash::write_u256_be(&mut buf[0..32], seed);
@@ -60,7 +60,7 @@ pub fn find_count(
             return Ok((count, d, digits));
         }
     }
-    Err("WOTS+C count grinding failed".into())
+    Err("WOTS+C count grinding failed")
 }
 
 /// Compute only the WOTS+C public key (compressed 43 chain endpoints). Zero heap allocations.
@@ -87,7 +87,7 @@ pub fn sign(
     tree: u64,
     kp: u32,
     msg_hash: U256,
-) -> Result<([U256; L], u32), String> {
+) -> Result<([U256; L], u32), &'static str> {
     let (count, _d, digits) = find_count(seed, layer, tree, kp, msg_hash)?;
     let base_adrs = hash::make_adrs(layer, tree, 0, kp, 0, 0);
     let mut sigma = [hash::ZERO; L];

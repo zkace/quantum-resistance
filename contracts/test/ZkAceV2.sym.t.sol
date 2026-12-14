@@ -12,6 +12,7 @@ import "../src/SphincsC7Validator.sol";
 import "../src/StarkVerifierV2.sol";
 import "../src/ZkAceAccountV2.sol";
 import "../src/ZkAceAccountFactoryV2.sol";
+import "../src/ZkAceSafeGuard.sol";
 import "../src/GoldilocksField.sol";
 import "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
@@ -60,6 +61,59 @@ contract SymMockValidator is IPqValidator {
     }
 }
 
+/// @dev Minimal symbolic Safe harness mirroring Safe v1.3.0 / v1.4.1 / v1.5.0 exact execution order:
+///      `nonce += 1` BEFORE calling `guard.checkTransaction(...)`.
+///      Uses injective `fixedTxHash ^ _nonce` so Halmos Z3 verifies exact `nonce - 1` recovery
+///      with zero symbolic Keccak-over-dynamic-bytes blowup.
+contract SymMockSafe is ISafeMinimal {
+    uint256 public override nonce;
+    bytes32 public fixedTxHash;
+    ZkAceSafeGuard public immutable targetGuard;
+
+    constructor(ZkAceSafeGuard g) {
+        targetGuard = g;
+    }
+
+    function setState(uint256 n, bytes32 h) external {
+        nonce = n;
+        fixedTxHash = h;
+    }
+
+    function getTransactionHash(
+        address,
+        uint256,
+        bytes calldata,
+        Operation,
+        uint256,
+        uint256,
+        uint256,
+        address,
+        address,
+        uint256 _nonce
+    ) external view override returns (bytes32) {
+        return bytes32(uint256(fixedTxHash) ^ _nonce);
+    }
+
+    function execTransaction(
+        address to,
+        uint256 value,
+        bytes calldata data,
+        Operation operation,
+        uint256 safeTxGas,
+        uint256 baseGas,
+        uint256 gasPrice,
+        address gasToken,
+        address payable refundReceiver,
+        bytes memory signatures
+    ) external payable override returns (bool) {
+        nonce += 1;
+        targetGuard.checkTransaction(
+            to, value, data, operation, safeTxGas, baseGas, gasPrice, gasToken, refundReceiver, signatures, msg.sender
+        );
+        return true;
+    }
+}
+
 /// @title ZkAceV2SymTest — Halmos Symbolic EVM Bytecode Verification Suite
 /// @notice Formally verifies security invariants directly on compiled Solc 0.8.28 EVM bytecode
 ///         via Z3 SMT (bridging the Solidity/Yul -> EVM bytecode gap alongside Lean 4 proofs).
@@ -69,6 +123,9 @@ contract ZkAceV2SymTest is Test, SymTest {
     SymMockValidator internal mockVal;
     SymMockValidator internal secondVal;
     PqMultisigValidator internal pqMultisig;
+    ZkAceSafeGuard internal safeGuard;
+    SymMockSafe internal symSafe1;
+    SymMockSafe internal symSafe2;
     ZkAceAccountFactoryV2 internal factory;
     ZkAceAccountV2 internal pureAccount;
     ZkAceAccountV2 internal hybridAccount;
@@ -86,6 +143,9 @@ contract ZkAceV2SymTest is Test, SymTest {
         mockVal = new SymMockValidator();
         secondVal = new SymMockValidator();
         pqMultisig = new PqMultisigValidator(mockVal, 32);
+        safeGuard = new ZkAceSafeGuard();
+        symSafe1 = new SymMockSafe(safeGuard);
+        symSafe2 = new SymMockSafe(safeGuard);
         factory = new ZkAceAccountFactoryV2(IEntryPoint(ENTRY_POINT), mockVal);
         // Deploy accounts directly via CREATE so Halmos assigns concrete symbolic addresses
         // (factory CREATE2 address determinism is separately verified in check_factoryV2_*).
@@ -682,5 +742,241 @@ contract ZkAceV2SymTest is Test, SymTest {
         assert(okOp == expected);
         assert(ok1271 == expected);
         assert(pqMultisig.multisigUserOpMessage(msIdCom, msgHash) != pqMultisig.multisigEip1271Message(msIdCom, msgHash));
+    }
+
+    // ================================================================
+    // 10. ZkAceSafeGuard Safe v1.3/v1.4/v1.5 Bytecode Proofs (5 Checks)
+    // ================================================================
+
+    /// @notice Proves on compiled bytecode that `ZkAceSafeGuard` advertises exact Safe
+    ///         `ITransactionGuard` ERC-165 ID `0xe6d7a83a` AND passes through unconfigured Safes
+    ///         (eliminating `setGuard`-before-`enable` bricking for all symbolic inputs).
+    function check_safeGuard_erc165AndUnconfiguredPassThrough(
+        address to,
+        uint256 value,
+        uint256 preNonce,
+        bytes32 baseHash
+    ) public {
+        vm.assume(preNonce < type(uint256).max);
+        assert(safeGuard.SAFE_GUARD_INTERFACE_ID() == bytes4(0xe6d7a83a));
+        assert(safeGuard.supportsInterface(0xe6d7a83a));
+        assert(safeGuard.supportsInterface(type(IERC165).interfaceId));
+        assert(!safeGuard.supportsInterface(bytes4(0xffffffff)));
+
+        symSafe1.setState(preNonce, baseHash);
+        bool ok = symSafe1.execTransaction(
+            to, value, "", ISafeMinimal.Operation.Call, 0, 0, 0, address(0), payable(address(0)), ""
+        );
+        assert(ok);
+        assert(symSafe1.nonce() == preNonce + 1);
+    }
+
+    /// @notice Proves on compiled bytecode that `enable` ALWAYS reverts on self-bricking validators
+    ///         (`0`, `guard`, `safe`) or zero commitment, and succeeds IFF live Proof-of-Possession passes.
+    function check_safeGuard_enableRequiresValidPopAndBlocksSelfBrick(
+        bool popAccept,
+        bool popRevert,
+        bytes32 idCom
+    ) public {
+        // Self-brick validator guards must always revert
+        vm.startPrank(address(symSafe1));
+        (bool okZeroVal,) = address(safeGuard).call(
+            abi.encodeWithSelector(safeGuard.enable.selector, IPqValidator(address(0)), VALID_COM, hex"1234")
+        );
+        assert(!okZeroVal);
+
+        (bool okSelfGuard,) = address(safeGuard).call(
+            abi.encodeWithSelector(safeGuard.enable.selector, IPqValidator(address(safeGuard)), VALID_COM, hex"1234")
+        );
+        assert(!okSelfGuard);
+
+        (bool okSelfSafe,) = address(safeGuard).call(
+            abi.encodeWithSelector(safeGuard.enable.selector, IPqValidator(address(symSafe1)), VALID_COM, hex"1234")
+        );
+        assert(!okSelfSafe);
+
+        (bool okZeroCom,) = address(safeGuard).call(
+            abi.encodeWithSelector(safeGuard.enable.selector, mockVal, bytes32(0), hex"1234")
+        );
+        assert(!okZeroCom);
+
+        // Live Proof-of-Possession check for arbitrary non-zero commitment
+        vm.assume(idCom != bytes32(0));
+        mockVal.setBehavior(popAccept, popRevert);
+        (bool okEnable,) = address(safeGuard).call(
+            abi.encodeWithSelector(safeGuard.enable.selector, mockVal, idCom, hex"1234")
+        );
+        vm.stopPrank();
+
+        bool expected = popAccept && !popRevert;
+        assert(okEnable == expected);
+        (, uint64 ep, bool active, bytes32 storedCom) = safeGuard.configs(address(symSafe1));
+        if (expected) {
+            assert(active);
+            assert(ep == 1);
+            assert(storedCom == idCom);
+        } else {
+            assert(!active);
+            assert(ep == 0);
+        }
+    }
+
+    /// @notice Proves on compiled bytecode that when active, unapproved `execTransaction` ALWAYS reverts,
+    ///         `approveTxHash` succeeds iff PQ signature verifies (and is idempotent), `execTransaction`
+    ///         recovers exact `nonce - 1`, and consumes the persistent approval so replay ALWAYS reverts.
+    function check_safeGuard_activeBlocksUnapprovedAndConsumesOnce(
+        uint256 preNonce,
+        bytes32 baseHash,
+        bool sigAccept,
+        bool sigRevert
+    ) public {
+        vm.assume(preNonce < type(uint256).max);
+        mockVal.setBehavior(true, false);
+        vm.prank(address(symSafe1));
+        safeGuard.enable(mockVal, VALID_COM, hex"1234");
+
+        symSafe1.setState(preNonce, baseHash);
+        bytes32 expectedTxHash = bytes32(uint256(baseHash) ^ preNonce);
+
+        // Unapproved execution MUST revert
+        (bool okUnapproved,) = address(symSafe1).call(
+            abi.encodeWithSelector(
+                symSafe1.execTransaction.selector,
+                address(0xD00D), 0, "", ISafeMinimal.Operation.Call, 0, 0, 0, address(0), payable(address(0)), ""
+            )
+        );
+        assert(!okUnapproved);
+
+        // Attempt persistent PQ approval under symbolic validator outcome
+        mockVal.setBehavior(sigAccept, sigRevert);
+        (bool okApprove,) = address(safeGuard).call(
+            abi.encodeWithSelector(safeGuard.approveTxHash.selector, address(symSafe1), expectedTxHash, hex"5678")
+        );
+        bool expectedApprove = sigAccept && !sigRevert;
+        assert(okApprove == expectedApprove);
+        assert(safeGuard.isApproved(address(symSafe1), expectedTxHash) == expectedApprove);
+
+        if (expectedApprove) {
+            // Idempotency: re-approving already approved hash succeeds even if validator now rejects!
+            mockVal.setBehavior(false, true);
+            safeGuard.approveTxHash(address(symSafe1), expectedTxHash, hex"9999");
+
+            // Exact `nonce - 1` execution succeeds ONCE and strictly consumes the approval
+            bool okExec = symSafe1.execTransaction(
+                address(0xD00D), 0, "", ISafeMinimal.Operation.Call, 0, 0, 0, address(0), payable(address(0)), ""
+            );
+            assert(okExec);
+            assert(!safeGuard.isApproved(address(symSafe1), expectedTxHash));
+
+            // Replay attempt (even if Safe nonce were reset to preNonce) MUST revert!
+            symSafe1.setState(preNonce, baseHash);
+            (bool okReplay,) = address(symSafe1).call(
+                abi.encodeWithSelector(
+                    symSafe1.execTransaction.selector,
+                    address(0xD00D), 0, "", ISafeMinimal.Operation.Call, 0, 0, 0, address(0), payable(address(0)), ""
+                )
+            );
+            assert(!okReplay);
+        }
+    }
+
+    /// @notice Proves on compiled bytecode strict cross-Safe isolation AND monotonic epoch revocation
+    ///         killing stale pre-approved hashes.
+    function check_safeGuard_crossSafeIsolationAndEpochRevocation(
+        uint256 preNonce,
+        bytes32 baseHash,
+        bool doDisable
+    ) public {
+        vm.assume(preNonce < type(uint256).max);
+        mockVal.setBehavior(true, false);
+        vm.prank(address(symSafe1));
+        safeGuard.enable(mockVal, VALID_COM, hex"1234");
+        vm.prank(address(symSafe2));
+        safeGuard.enable(mockVal, NEXT_COM, hex"1234");
+
+        symSafe1.setState(preNonce, baseHash);
+        bytes32 txHash1 = bytes32(uint256(baseHash) ^ preNonce);
+        safeGuard.approveTxHash(address(symSafe1), txHash1, hex"5678");
+        assert(safeGuard.isApproved(address(symSafe1), txHash1));
+
+        // Mutating symSafe2 MUST NOT affect symSafe1's config or approval
+        vm.prank(address(symSafe2));
+        if (doDisable) {
+            safeGuard.disable();
+        } else {
+            safeGuard.revokeApprovals();
+        }
+        (, uint64 ep1, bool act1, bytes32 com1) = safeGuard.configs(address(symSafe1));
+        assert(ep1 == 1 && act1 && com1 == VALID_COM);
+        assert(safeGuard.isApproved(address(symSafe1), txHash1));
+
+        // Now symSafe1 revokes approvals -> epoch strictly increments and kills stale approval!
+        vm.prank(address(symSafe1));
+        safeGuard.revokeApprovals();
+        (, uint64 ep1After, bool act1After,) = safeGuard.configs(address(symSafe1));
+        assert(ep1After == 2 && act1After);
+        assert(!safeGuard.isApproved(address(symSafe1), txHash1));
+
+        (bool okStale,) = address(symSafe1).call(
+            abi.encodeWithSelector(
+                symSafe1.execTransaction.selector,
+                address(0xD00D), 0, "", ISafeMinimal.Operation.Call, 0, 0, 0, address(0), payable(address(0)), ""
+            )
+        );
+        assert(!okStale);
+    }
+
+    /// @notice Proves on compiled Cancun bytecode that 1-tx atomic `approveAndExec` succeeds iff PQ verifies,
+    ///         leaves persistent storage untouched (zero SSTORE), and clears transient `TSTORE` immediately.
+    function check_safeGuard_transientApprovalAtomicAndCleared(
+        uint256 preNonce,
+        bytes32 baseHash,
+        bool sigAccept,
+        bool sigRevert
+    ) public {
+        vm.assume(preNonce < type(uint256).max);
+        mockVal.setBehavior(true, false);
+        vm.prank(address(symSafe1));
+        safeGuard.enable(mockVal, VALID_COM, hex"1234");
+
+        symSafe1.setState(preNonce, baseHash);
+        bytes32 expectedTxHash = bytes32(uint256(baseHash) ^ preNonce);
+
+        mockVal.setBehavior(sigAccept, sigRevert);
+        (bool okAtomic,) = address(safeGuard).call(
+            abi.encodeWithSelector(
+                safeGuard.approveAndExec.selector,
+                symSafe1,
+                address(0xD00D),
+                0,
+                "",
+                ISafeMinimal.Operation.Call,
+                0,
+                0,
+                0,
+                address(0),
+                payable(address(0)),
+                "",
+                hex"abcd"
+            )
+        );
+
+        bool expected = sigAccept && !sigRevert;
+        assert(okAtomic == expected);
+        // Persistent storage was NEVER written
+        assert(!safeGuard.approvedTxHashes(address(symSafe1), 1, expectedTxHash));
+
+        if (expected) {
+            assert(symSafe1.nonce() == preNonce + 1);
+            // Resetting nonce in the same tx MUST still fail -> proves TSTORE was strictly cleared!
+            symSafe1.setState(preNonce, baseHash);
+            (bool okReplaySameTx,) = address(symSafe1).call(
+                abi.encodeWithSelector(
+                    symSafe1.execTransaction.selector,
+                    address(0xD00D), 0, "", ISafeMinimal.Operation.Call, 0, 0, 0, address(0), payable(address(0)), ""
+                )
+            );
+            assert(!okReplaySameTx);
+        }
     }
 }

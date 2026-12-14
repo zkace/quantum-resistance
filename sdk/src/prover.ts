@@ -1,6 +1,11 @@
 import type { Address, Hex } from 'viem';
 import { computePqEip1271Message, computePqUserOpMessage, ZERO_ADDRESS } from './encoding.js';
-import type { ProofResultV2, ValidatorScheme, ZkAceWitnessV2 } from './types.js';
+import type {
+  ProofResultV2,
+  ValidatorScheme,
+  ZkAceEip1271WitnessV2,
+  ZkAceUserOpWitnessV2,
+} from './types.js';
 
 /**
  * ZK-ACE v2 Post-Quantum Authorization Prover / Signer.
@@ -10,6 +15,15 @@ import type { ProofResultV2, ValidatorScheme, ZkAceWitnessV2 } from './types.js'
  *   - 'stark-v2' (optional): True-ZK Poseidon2 STARK (96 blinding rows, 256-bit secret, ~24.5 KB).
  */
 export class ZkAceProver {
+  private checkInputs(scheme: ValidatorScheme, chainId: bigint, nonce = 0n) {
+    if (scheme !== 'sphincs-c7' && scheme !== 'stark-v2') throw new Error('Unsupported validator scheme.');
+    for (const n of [chainId, nonce]) {
+      if (typeof n !== 'bigint' || n < 0n || n >= 1n << 64n) {
+        throw new Error('WASM requires uint64 chainId and zkNonce supplied as bigint.');
+      }
+    }
+  }
+
   private sphincsModule: any = null;
   private starkModule: any = null;
 
@@ -32,11 +46,12 @@ export class ZkAceProver {
   }
 
   isReady(scheme: ValidatorScheme = 'sphincs-c7'): boolean {
-    return scheme === 'sphincs-c7' ? this.sphincsModule != null : this.starkModule != null;
+    return scheme === 'sphincs-c7' ? typeof this.sphincsModule?.SphincsSession === 'function'
+      : scheme === 'stark-v2' && typeof this.starkModule?.generate_stark_v2_proof === 'function';
   }
 
   async authorizeUserOp(
-    witness: ZkAceWitnessV2,
+    witness: ZkAceUserOpWitnessV2,
     userOpHash: Hex,
   ): Promise<ProofResultV2> {
     const scheme: ValidatorScheme = witness.scheme ?? 'sphincs-c7';
@@ -44,30 +59,33 @@ export class ZkAceProver {
       throw new Error('userOpHash must be exactly 32 bytes.');
     }
 
+    this.checkInputs(scheme, witness.chainId, witness.nonce);
     // Bind (account, guardian, authEpoch, userOpHash) matching ZkAceAccountV2.pqUserOpMessage
-    const scopedMessage: Hex = witness.account
-      ? computePqUserOpMessage(
-          witness.account,
-          witness.guardian ?? ZERO_ADDRESS,
-          witness.authEpoch ?? 0n,
-          userOpHash,
-        )
-      : userOpHash;
+    if (!/^0x[0-9a-f]{40}$/i.test(witness.account)) {
+      throw new Error('A vault account is required for v2 UserOperation authorization.');
+    }
+    const scopedMessage = computePqUserOpMessage(
+      witness.account, witness.guardian ?? ZERO_ADDRESS, witness.authEpoch ?? 0n, userOpHash,
+    );
 
     if (scheme === 'sphincs-c7') {
       if (!this.sphincsModule?.SphincsSession) {
         throw new Error('SPHINCS- C7 WASM module not initialized. Call initSphincs() first.');
       }
       const clean = witness.secret.replace(/^0x/, '');
-      if (clean.length < 64 || clean.length % 2 !== 0) {
+      if (clean.length < 64 || clean.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(clean)) {
         throw new Error('SPHINCS- C7 seed must be at least 32 bytes (64 hex chars).');
       }
       const seedBytes = new Uint8Array(clean.length / 2);
       for (let i = 0; i < seedBytes.length; i++) {
         seedBytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
       }
-      const session = new this.sphincsModule.SphincsSession(seedBytes);
-      seedBytes.fill(0);
+      let session;
+      try {
+        session = new this.sphincsModule.SphincsSession(seedBytes);
+      } finally {
+        seedBytes.fill(0);
+      }
       try {
         const idCom = session.commitment() as Hex;
         const signature = session.sign_user_op(witness.chainId, witness.nonce, scopedMessage) as Hex;
@@ -115,7 +133,7 @@ export class ZkAceProver {
    * Supports both `sphincs-c7` (3,704 B, pure Keccak-256) and `stark-v2` (True-ZK Poseidon2 STARK).
    */
   async signEip1271(
-    witness: Omit<ZkAceWitnessV2, 'nonce'> & { account: Address },
+    witness: ZkAceEip1271WitnessV2,
     hash: Hex,
   ): Promise<ProofResultV2> {
     const scheme: ValidatorScheme = witness.scheme ?? 'sphincs-c7';
@@ -126,6 +144,7 @@ export class ZkAceProver {
       throw new Error('account must be a valid 20-byte EVM address.');
     }
 
+    this.checkInputs(scheme, witness.chainId);
     const scopedDigest = computePqEip1271Message(
       witness.guardian ?? ZERO_ADDRESS,
       witness.authEpoch ?? 0n,
@@ -137,15 +156,19 @@ export class ZkAceProver {
         throw new Error('SPHINCS- C7 WASM module not initialized. Call initSphincs() first.');
       }
       const clean = witness.secret.replace(/^0x/, '');
-      if (clean.length < 64 || clean.length % 2 !== 0) {
+      if (clean.length < 64 || clean.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(clean)) {
         throw new Error('SPHINCS- C7 seed must be at least 32 bytes (64 hex chars).');
       }
       const seedBytes = new Uint8Array(clean.length / 2);
       for (let i = 0; i < seedBytes.length; i++) {
         seedBytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
       }
-      const session = new this.sphincsModule.SphincsSession(seedBytes);
-      seedBytes.fill(0);
+      let session;
+      try {
+        session = new this.sphincsModule.SphincsSession(seedBytes);
+      } finally {
+        seedBytes.fill(0);
+      }
       try {
         const idCom = session.commitment() as Hex;
         const signature = session.sign_eip1271(
@@ -177,11 +200,8 @@ export class ZkAceProver {
       witness.account,
       scopedDigest,
     ) as Hex;
-    const idCom = (
-      this.starkModule.compute_stark_v2_commitment
-        ? this.starkModule.compute_stark_v2_commitment(witness.secret)
-        : `0x${'00'.repeat(32)}`
-    ) as Hex;
+    if (!this.starkModule.compute_stark_v2_commitment) throw new Error('Missing STARK v2 commitment export.');
+    const idCom = this.starkModule.compute_stark_v2_commitment(witness.secret) as Hex;
 
     return {
       scheme: 'stark-v2',

@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://* http://127.0.0.1:* http://localhost:*; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>ZK-ACE v2 — Safe &amp; Protocol Quantum X-Ray Scanner (Read-Only)</title>
+<meta name="description" content="Read-only RPC preview of owner nonce indicators, Safe modules, transaction guards and selected proxy slots. No wallet required.">
+<style>
+:root{
+  --bg:#06060C;--surface:#0E0E18;--surface2:#141424;--cyan:#00F0FF;--amber:#F0A830;
+  --green:#22D68A;--red:#FF4D6A;--text:#ECEEF4;--text2:#9AA1B8;--muted:#686F87;
+  --border:rgba(255,255,255,0.08);
+  --mono:ui-monospace,"SFMono-Regular","JetBrains Mono",Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.6}
+body{max-width:980px;margin:0 auto;padding:28px 20px 88px}
+::selection{background:var(--cyan);color:var(--bg)}
+a{color:var(--cyan);text-decoration:none}
+a:hover{text-decoration:underline}
+.topnav{display:flex;justify-content:space-between;align-items:center;padding-bottom:16px;border-bottom:1px solid var(--border);margin-bottom:24px;font-size:0.86rem;gap:12px;flex-wrap:wrap}
+.topnav-links{display:flex;gap:16px;flex-wrap:wrap}
+.badge{display:inline-flex;align-items:center;gap:8px;padding:4px 11px;border:1px solid rgba(0,240,255,0.3);background:rgba(0,240,255,0.08);color:var(--cyan);font-family:var(--mono);font-size:0.73rem;letter-spacing:0.06em;text-transform:uppercase;border-radius:4px;margin-bottom:10px}
+h1{font-size:2.1rem;font-weight:700;letter-spacing:-0.02em;margin:4px 0 10px;line-height:1.18}
+h2{font-size:1.25rem;font-weight:600;margin:28px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+h3{font-size:1rem;font-weight:600;margin:18px 0 8px;color:var(--amber)}
+p{color:var(--text2);margin:6px 0 12px}
+code{font-family:var(--mono);font-size:0.84em;background:var(--surface2);padding:2px 6px;border-radius:4px;color:var(--cyan);word-break:break-all}
+.banner{border-left:3px solid var(--amber);background:var(--surface);border-radius:0 8px 8px 0;padding:12px 16px;margin:14px 0 22px;font-size:0.88rem;color:var(--text2)}
+.banner strong{color:var(--text)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin:16px 0}
+.form-grid{display:grid;grid-template-columns:180px 1fr auto;gap:10px;align-items:end}
+label{display:block;font-size:0.74rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);margin-bottom:5px;font-family:var(--mono)}
+select,input[type="text"],input[type="url"]{width:100%;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:var(--mono);font-size:0.86rem}
+select:focus,input:focus{outline:none;border-color:var(--cyan)}
+.btn{padding:10px 18px;border:1px solid var(--cyan);background:rgba(0,240,255,0.1);color:var(--cyan);font-family:var(--mono);font-size:0.82rem;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;border-radius:6px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--cyan);color:var(--bg)}
+.btn:disabled{opacity:0.45;cursor:not-allowed}
+.btn-sec{border-color:var(--border);background:var(--surface2);color:var(--text)}
+.btn-sec:hover{border-color:var(--amber);color:var(--amber);background:var(--surface2)}
+.rpc-row{margin-top:10px;display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.rpc-row > div{flex:1;min-width:240px}
+.presets{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.preset-lbl{font-size:0.76rem;color:var(--muted);font-family:var(--mono)}
+.chip{padding:4px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);font-size:0.76rem;font-family:var(--mono);cursor:pointer}
+.chip:hover{border-color:var(--cyan);color:var(--cyan)}
+.status-bar{margin-top:12px;font-family:var(--mono);font-size:0.82rem;color:var(--text2);min-height:22px}
+.status-bar.error{color:var(--red)}
+.grade-row{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.grade-box{width:92px;height:92px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:var(--mono);border:2px solid var(--border);flex-shrink:0}
+.grade-letter{font-size:2.3rem;font-weight:700;line-height:1}
+.grade-sub{font-size:0.68rem;letter-spacing:0.06em;text-transform:uppercase;margin-top:4px}
+.grade-A{border-color:var(--green);background:rgba(34,214,138,0.1);color:var(--green)}
+.grade-B{border-color:var(--cyan);background:rgba(0,240,255,0.1);color:var(--cyan)}
+.grade-C{border-color:var(--cyan);background:rgba(0,240,255,0.08);color:var(--cyan)}
+.grade-D{border-color:var(--amber);background:rgba(240,168,48,0.1);color:var(--amber)}
+.grade-F{border-color:var(--red);background:rgba(255,77,106,0.12);color:var(--red)}
+.kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}
+.kpi{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px 14px}
+.kpi-val{font-family:var(--mono);font-size:1.15rem;font-weight:600;color:var(--text)}
+.kpi-lbl{font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;margin-top:3px}
+.finding{border-left:3px solid var(--border);background:var(--surface2);padding:10px 14px;border-radius:0 6px 6px 0;margin:8px 0}
+.finding.critical{border-left-color:var(--red)}
+.finding.high{border-left-color:var(--amber)}
+.finding.info{border-left-color:var(--cyan)}
+.finding.pass{border-left-color:var(--green)}
+.finding-head{display:flex;align-items:center;gap:8px;font-weight:600;font-size:0.9rem;margin-bottom:3px}
+.sev{font-family:var(--mono);font-size:0.7rem;padding:1px 6px;border-radius:3px;text-transform:uppercase}
+.sev-critical{background:rgba(255,77,106,0.16);color:var(--red)}
+.sev-high{background:rgba(240,168,48,0.16);color:var(--amber)}
+.sev-info{background:rgba(0,240,255,0.12);color:var(--cyan)}
+.sev-pass{background:rgba(34,214,138,0.14);color:var(--green)}
+table{width:100%;border-collapse:collapse;margin:10px 0 16px;font-size:0.82rem}
+th{text-align:left;padding:8px 10px;background:var(--surface2);border:1px solid var(--border);color:var(--amber);font-size:0.72rem;text-transform:uppercase;font-family:var(--mono)}
+td{padding:8px 10px;border:1px solid var(--border);color:var(--text2);font-family:var(--mono);word-break:break-all}
+.tag-bad{color:var(--red);font-weight:600}
+.tag-ok{color:var(--green);font-weight:600}
+.tag-warn{color:var(--amber);font-weight:600}
+pre{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:14px;overflow-x:auto;font-family:var(--mono);font-size:0.77rem;color:var(--text2);line-height:1.5;margin:10px 0}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.hidden{display:none}
+@media(max-width:740px){.form-grid{grid-template-columns:1fr}.kpi-grid{grid-template-columns:1fr 1fr}h1{font-size:1.6rem}}
+.topnav,.topnav>div{display:flex;flex-wrap:wrap;gap:.75rem;min-width:0}
+body{overflow-wrap:anywhere}
+table,pre{overflow-wrap:normal}
+:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
+textarea{display:block;width:100%;margin:10px 0;padding:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:16px var(--mono)}
+button.btn{height:auto;white-space:normal;max-width:100%}
+[hidden]{display:none!important}
+@media(max-width:600px){.chip,input,select{max-width:100%;white-space:normal}input,select{font-size:16px}.grade-row{flex-wrap:wrap}td,th{padding:5px}table{overflow-wrap:anywhere}}
+</style>
+</head>
+<body>
+<div class="topnav" role="navigation" aria-label="Site">
+  <a href="/">&larr; Back to ZK-ACE v2</a>
+  <div class="topnav-links">
+    <a href="/verification.html">Formal Proofs</a>
+    <a href="/faq.html">FAQ</a>
+    <a href="/md.html">Technical Guide</a>
+    <a href="https://vault.zkace.io">Vault Preview &nearr;</a>
+  </div>
+</div>
+
+<div class="badge">100% Read-Only &middot; Zero Wallet &middot; Zero Keys &middot; Direct Public RPC</div>
+<h1>Safe &amp; Protocol Quantum X-Ray Scanner</h1>
+<p>Inspect any Ethereum, Arbitrum One, Base, or OP Mainnet <strong>Safe multisig</strong>, <strong>ERC-1967 upgradeable proxy</strong>, or <strong>EOA</strong> directly from your browser. Compares owner nonce activity with Safe thresholds, lists enabled modules and produces a JSON snapshot with a preview plan. The selected RPC provider receives the queried addresses.</p>
+
+<div class="banner">
+  <strong>Read-only preview · Pre-Audit</strong> This scanner performs <strong>strictly read-only</strong> JSON-RPC calls (<code>eth_chainId</code>, <code>eth_blockNumber</code>, <code>eth_getBalance</code>, <code>eth_getCode</code>, <code>eth_getStorageAt</code>, <code>eth_getTransactionCount</code>, <code>eth_call</code>). It never connects a wallet, never asks for a private key or recovery phrase, and never broadcasts transactions. The <a href="/verification.html">project proof suite</a> includes seven Guard model theorems and five Guard symbolic tests. Attached <code>ZkAceSafeGuard</code> and recognized PQ validator runtime hashes are verified locally via pure-JS Keccak-256 before any <code>A+</code> grade is issued. <strong>Pre-Audit &middot; Preview Only</strong>.
+</div>
+
+<section class="card" id="trial" aria-labelledby="trial-title">
+  <h2 id="trial-title">Try a treasury review without a wallet or RPC</h2>
+  <p>Explore a synthetic 2-of-3 Safe. Download an aggregate summary, then compare the preview JSON with a teammate. Try the same file after a nonce change. Keep all files offline. Never submit example calls.</p>
+  <label for="trial-scenario">Example snapshot</label>
+  <select id="trial-scenario">
+    <option value="review">New review · Safe nonce 17</option>
+    <option value="changed">Repeat visit · Safe nonce 18</option>
+    <option value="incomplete">Missing module pages</option>
+    <option value="attached">Guard attached · runtime unconfirmed</option>
+  </select>
+  <button type="button" class="btn" id="try-sample">Open example</button>
+</section>
+<div class="card">
+  <h2>Read a public address</h2>
+  <form id="scan-form" autocomplete="off">
+    <div class="form-grid">
+      <div>
+        <label for="chain-select">Network</label>
+        <select id="chain-select">
+          <option value="ethereum">Ethereum Mainnet (1)</option>
+          <option value="arbitrum" selected>Arbitrum One (42161)</option>
+          <option value="base">Base (8453)</option>
+          <option value="optimism">OP Mainnet (10)</option>
+        </select>
+      </div>
+      <div>
+        <label for="address-input">Target Address (Safe, ERC-1967 Proxy, or EOA)</label>
+        <input id="address-input" type="text" placeholder="0x..." spellcheck="false" required>
+      </div>
+      <div>
+        <button id="scan-btn" class="btn" type="submit">Run Quantum X-Ray</button>
+        <button id="cancel-scan" type="button" class="btn btn-sec" hidden>Cancel scan</button>
+      </div>
+    </div>
+
+    <div class="rpc-row">
+      <div>
+        <label for="rpc-input">Custom HTTPS RPC (Optional Override)</label>
+        <input id="rpc-input" type="url" placeholder="Uses default public read-only RPC if left blank">
+      </div>
+    </div>
+
+    <div class="presets">
+      <span class="preset-lbl">Example addresses (historical labels)</span>
+      <button type="button" class="chip" data-chain="ethereum" data-addr="0x849D52316331967b6fF1198e5E32A0eB168D039d">Ethereum Safe v1.3.0 (3-of-6)</button>
+      <button type="button" class="chip" data-chain="arbitrum" data-addr="0xF06E95eF589D9c38af242a8AAee8375f14023F85">Arbitrum Safe v1.3.0 (1-of-13)</button>
+      <button type="button" class="chip" data-chain="arbitrum" data-addr="0xC234E41AE2cb00311956Aa7109fC801ae8c80941">Arbitrum Safe v1.3.0 (2-of-3)</button>
+      <button type="button" class="chip" data-chain="ethereum" data-addr="0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045">vitalik.eth (EIP-7702 EOA)</button>
+    </div>
+  </form>
+  <div id="status-bar" class="status-bar" role="status" aria-live="polite"></div>
+</div>
+
+<noscript>Enable JavaScript to run a read-only RPC scan. No wallet is needed.</noscript>
+<div id="results-root" role="region" aria-label="Review results" tabindex="-1" class="hidden"></div>
+
+<div class="card">
+  <h2 style="margin-top:0">How the Quantum Exposure Assessment Works</h2>
+  <p><strong>1. Account activity.</strong> Nonzero owner nonces and EIP-7702 delegations are indicators. A zero nonce cannot rule out Safe signatures, off-chain activity or activity elsewhere. Grades describe this snapshot only. <code>A+</code> also requires a recognized version, a readable Safe nonce, the expected guard address, an active configuration with a recognized validator, client-side Keccak-256 runtime checks for the Guard, validator and underlying C7 contract for multisig, and a complete empty module list (unverified-code snapshots cap at <code>B</code>; bytecode mismatches fail to <code>F</code>). The scanner does not verify Safe singleton bytecode or the proxy implementation. A proxy receives at most B even if its admin has an A+ configuration. Each grade is a snapshot, and an independent audit is still needed.</p>
+  <p><strong>2. Safe configuration.</strong> The scanner reads the transaction guard slot and requests module pages of 20, up to 256 entries. Module execution needs separate review. An unreadable or truncated list is marked incomplete.</p>
+  <p><strong>3. ERC-1967 Proxy Admin Recursion:</strong> If you scan a DeFi protocol proxy contract, the scanner reads EIP-1967 implementation (<code>0x3608...bbc</code>) and admin (<code>0xb531...103</code>) storage slots and inspects the admin account one level deep (whether EOA or Safe multisig) to surface hidden upgrade-key quantum exposure.</p>
+</div>
+
+<script type="module" src="/scanner.js"></script>
+</body>
+</html>

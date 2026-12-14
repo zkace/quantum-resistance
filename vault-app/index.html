@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>ZK-ACE Vault v2 — Post-Quantum Smart Account</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<meta name="description" content="Modular ERC-4337 v0.7 post-quantum smart wallet powered by SPHINCS- C7 (~106k gas) and True-ZK STARK v2. Client-side Web Worker signing; secrets never leave device memory.">
+<meta name="description" content="Modular ERC-4337 v0.7 post-quantum smart wallet powered by SPHINCS- C7 (~106k gas) and True-ZK STARK v2. Client-side Web Worker signing; preview only, deposits disabled.">
 
 <style>
 :root {
@@ -27,7 +27,7 @@
 
   --text:         #ECEEF4;
   --text-2:       #A0A4B8;
-  --text-3:       #686C84;
+  --text-3:       #999DB4;
   --border:       rgba(255,255,255,0.07);
   --border-active:rgba(240,168,48,0.35);
 
@@ -673,6 +673,34 @@ textarea.input {
   .scheme-grid { grid-template-columns: 1fr; }
   .balance-amount { font-size: 2.1rem; }
 }
+dialog { margin: 0; max-width: none; max-height: none; width: 100%; height: 100%; border: none; color: inherit; }
+dialog::backdrop { background: transparent; }
+[hidden] { display: none !important; }
+button.settings-item, button.asset-row { width: 100%; text-align: left; }
+.settings-item span:not(.settings-item-arrow) { display: block; min-width: 0; overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+#pending-operation:not(:empty) { overflow-wrap: anywhere; padding: 12px; color: var(--amber); }
+.modal-actions, .input-label, .send-header, .header, .header-right { flex-wrap: wrap; }
+.header-right, .chain-select-wrap, .chain-select-wrap select { min-width: 0; max-width: 100%; }
+.chain-select-wrap:focus-within { outline: 2px solid var(--amber); outline-offset: 3px; }
+.proof-detail, .modal-sub, .settings-item-desc, .alert { overflow-wrap: anywhere; }
+.proof-overlay { overflow-y: auto; }
+#btn-check-later { width: auto; margin-top: 1rem; }
+@media (max-width: 520px) {
+  #send-mode-grid { grid-template-columns: 1fr !important; }
+  .modal-actions { flex-direction: column; }
+  .asset-row { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+.preview-panel{margin:12px 0;padding:16px;border:1px solid var(--border);border-radius:var(--radius-sm);overflow-wrap:anywhere}
+.preview-panel summary{cursor:pointer;font-weight:600}
+.preview-panel p,.preview-panel .input{font-size:1rem;line-height:1.5;margin:10px 0}
+.preview-panel h2{font-size:1.15rem;margin:12px 0}
+.preview-panel .btn,.preview-panel select{height:auto;white-space:normal;max-width:100%}
+.preview-panel .input{width:100%;min-width:0}
+.preview-panel textarea{resize:vertical;font-family:monospace}
 </style>
 </head>
 
@@ -692,20 +720,61 @@ textarea.input {
           <option value="ethereum">Ethereum (Preview)</option>
         </select>
       </div>
-      <button class="btn-lock" id="btn-logout" title="Lock & Zeroize Session" style="display:none">
+      <button class="btn-lock" id="btn-logout" aria-label="Lock vault" title="Lock vault" style="display:none">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
       </button>
     </div>
   </div>
 
   <!-- HONEST PRE-AUDIT & PREVIEW NOTICE -->
-  <div class="preaudit-bar" id="preaudit-bar">
-    <span><strong>Preview Only · Pre-Audit v2:</strong> Verifying on-chain contract bytecode via read-only RPC. Deposits, QR codes, and transfers stay disabled on unverified networks. Do NOT send real funds.</span>
+  <div class="preaudit-bar" id="preaudit-bar" role="status">
+    <span><strong>Preview Only · Pre-Audit v2:</strong> Use the local examples to start. Public deposits, QR codes and transfers are disabled. Do NOT send real funds.</span>
   </div>
 
-  <div id="global-toast"></div>
+  <div id="global-toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="pending-operation" role="status"></div>
+
+  <details id="support" class="preview-panel">
+    <summary>Network settings, receipts and support</summary>
+    <p>These URLs are saved in this browser for the selected network. Use public URLs without tokens. A custom RPC never falls back to other providers. Save before checking.</p>
+    <div class="section-label">Custom RPC &amp; Bundler Override (Dev Testing Only)</div>
+    <p class="modal-sub">Local simulation needs a loopback development RPC and bundler. Use only a loopback paymaster if configured. These settings apply in this tab after saving. Reload other tabs to pick up the changes.</p>
+    <div class="settings-group" style="background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:14px;">
+      <div class="input-group">
+        <label class="input-label" for="custom-rpc-input">JSON-RPC URL (optional — verified strictly by chainId + contract bytecode)</label>
+        <input class="input" id="custom-rpc-input" placeholder="Default public RPC (preview only)">
+      </div>
+      <div class="input-group">
+        <label class="input-label" for="custom-bundler-input">ERC-4337 v0.7 Bundler URL (optional)</label>
+        <input class="input" id="custom-bundler-input" placeholder="Use the configured default bundler">
+      </div>
+      <div class="input-group">
+        <label class="input-label" for="custom-paymaster-input">ERC-7677 Paymaster URL (optional, provider terms apply)</label>
+        <label class="input-label"><input type="checkbox" id="disable-paymaster"> Disable sponsorship, including a configured default</label>
+        <input class="input" id="custom-paymaster-input" placeholder="Optional https://... ERC-7677 paymaster endpoint">
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-save-rpc">Save Endpoints</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-rpc">Reset Default</button>
+      </div>
+    </div>
+    <button class="btn btn-secondary btn-sm" type="button" id="check-network">Check network now</button>
+    <p role="status" id="network-status"></p>
+    <h2>Resume a receipt check</h2>
+    <p>The selected bundler receives the UserOp hash. This checks once without unlocking, signing, sending or updating any saved operation. Use the pending banner to reconcile a saved operation.</p>
+    <label class="input-label" for="lookup-hash">UserOp hash (32 bytes, not the bundle transaction hash)</label>
+    <input id="lookup-hash" class="input" autocomplete="off" spellcheck="false" placeholder="0x…">
+    <button class="btn btn-secondary btn-sm" type="button" id="lookup-operation">Check receipt</button>
+    <p role="status" id="lookup-status"></p>
+    <h2>Support summary</h2>
+    <p>Review this local summary before sharing. Only share the summary and steps to reproduce. Keep recovery words, account data, raw errors, screenshots, URLs and signatures private.</p>
+    <button class="btn btn-secondary btn-sm" id="support-summary" type="button">Show current summary</button>
+    <label for="support-json" class="input-label">Select and copy the JSON to share it</label>
+    <textarea class="input" id="support-json" readonly rows="5" spellcheck="false"></textarea>
+  </details>
 
   <!-- ═══════ SCREEN: ONBOARDING ═══════ -->
+  <noscript>JavaScript and WebAssembly are required for vault verification. Do not enter any recovery words.</noscript>
   <div class="screen active" id="screen-onboard">
     <div class="onboard-hero">
       <div class="shield-icon">
@@ -715,9 +784,25 @@ textarea.input {
         <div class="shield-core">🛡️</div>
       </div>
       <h1 class="onboard-title">Post-Quantum<br>ERC-4337 Vault</h1>
-      <p class="onboard-sub">Zero elliptic curves. Preview local Web Worker key derivation now — deposit addresses, QR codes, and transfers remain locked on each network until v2 contracts pass read-only bytecode verification.</p>
+      <p class="onboard-sub">Preview with test data only. Public deposits, QR codes and transfers stay locked before audit, even when the contracts match. Never enter real recovery words.</p>
     </div>
 
+    <section class="preview-panel" aria-labelledby="try-title" id="trial">
+      <h2 id="try-title">Try without a wallet</h2>
+      <p>Verify a public test signature and a changed counter in this browser. No phrase, RPC, connected wallet or funds needed.</p>
+      <button type="button" class="btn btn-primary" id="trial-verify">Verify sample signature</button>
+      <p id="trial-result" role="status"></p>
+      <label class="input-label" for="trial-scenario">Practice a receipt check with simulated data</label>
+      <select class="input" id="trial-scenario">
+        <option value="pending">Waiting for a receipt</option>
+        <option value="bundle">Bundle reverted</option>
+        <option value="revert">Operation reverted in a successful bundle</option>
+        <option value="confirmed">Operation succeeded</option>
+      </select>
+      <button type="button" class="btn btn-secondary btn-sm" id="trial-check">Check example</button>
+      <p id="trial-receipt" role="status"></p>
+    </section>
+    <p class="modal-sub">Opening a vault checks the selected network by RPC. Default providers may fall back to other public RPCs. To use a local node, set endpoints above first. Public mode may request token prices from CoinGecko.</p>
     <div class="section-label">Validator Scheme</div>
     <div class="scheme-grid" id="onboard-scheme-grid">
       <button type="button" class="scheme-card selected" data-scheme="sphincs-c7">
@@ -748,22 +833,22 @@ textarea.input {
       <button type="button" class="scheme-card" data-mode="hybrid-2of2">
         <div class="scheme-top">
           <span class="scheme-name">2-of-2 Hybrid</span>
-          <span class="scheme-tag research">Hardware + PQ</span>
+          <span class="scheme-tag research">ECDSA + PQ</span>
         </div>
-        <div class="scheme-meta">Requires BOTH hardware ECDSA (Ledger / MetaMask) AND PQ signature. Sunsettable back to Pure PQ in 48h.</div>
+        <div class="scheme-meta">Requires a PQ signature and an ECDSA guardian through a compatible browser wallet. Guardian changes take 48 hours.</div>
       </button>
     </div>
 
     <div id="onboard-guardian-panel" style="display:none;margin-bottom:16px;padding:12px;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);">
       <div class="input-group" style="margin-bottom:8px;">
-        <label class="input-label">
-          <span>Classical Hardware Guardian Address (ECDSA Cosigner)</span>
+        <div class="input-label">
+          <label for="onboard-guardian-input">Classical Guardian Address (ECDSA Cosigner)</label>
           <button type="button" class="btn-copy" id="btn-connect-guardian-onboard">Connect Wallet</button>
-        </label>
-        <input class="input" id="onboard-guardian-input" placeholder="0x... (MetaMask / Rabby / Ledger address)" autocomplete="off" spellcheck="false">
+        </div>
+        <input class="input" id="onboard-guardian-input" placeholder="0x... (guardian address)" autocomplete="off" spellcheck="false">
       </div>
       <div style="font-size:0.73rem;color:var(--text-3);">
-        Breaking ECDSA (quantum) OR compromising this browser alone cannot spend funds. You can schedule a 48h Quantum Sunset back to Pure PQ anytime.
+        The wallet signs a hash and counters. Verify the action independently. Hardware use is optional. Ledger Clear Signing is a draft and has not been tested on a device.
       </div>
     </div>
 
@@ -777,11 +862,11 @@ textarea.input {
   <!-- ═══════ SCREEN: CREATE ═══════ -->
   <div class="screen" id="screen-create">
     <div class="send-header">
-      <button class="btn-back" id="btn-create-back">&larr;</button>
+      <button class="btn-back" aria-label="Go back" id="btn-create-back">&larr;</button>
       <h2 class="send-title">Your 24-Word Recovery Phrase</h2>
     </div>
     <div class="alert alert-warn">
-      Write these 24 words down offline. Secrets are derived in an isolated Web Worker via PBKDF2-SHA512 (600,000 iterations) and zeroized on lock. Lost phrases cannot be recovered.
+      Write these 24 words down offline. Secrets are derived in an isolated Web Worker via PBKDF2-SHA512 (600,000 iterations) and selected buffers are cleared on lock. Clear any clipboard copies yourself. Lost phrases cannot be recovered.
     </div>
     <div class="mnemonic-grid" id="mnemonic-display"></div>
     <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
@@ -797,26 +882,31 @@ textarea.input {
   <!-- ═══════ SCREEN: IMPORT ═══════ -->
   <div class="screen" id="screen-import">
     <div class="send-header">
-      <button class="btn-back" id="btn-import-back">&larr;</button>
+      <button class="btn-back" aria-label="Go back" id="btn-import-back">&larr;</button>
       <h2 class="send-title">Import Vault</h2>
     </div>
     <div class="input-group">
-      <label class="input-label">Enter your 24-word BIP-39 recovery phrase</label>
-      <textarea class="input" id="import-mnemonic" placeholder="word1 word2 word3 ... (24 words)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+      <label class="input-label" for="import-mnemonic">English BIP-39 test phrase (12, 15, 18, 21 or 24 words)</label>
+      <textarea class="input" id="import-mnemonic" placeholder="Test words separated by spaces" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
     </div>
     <div class="input-group">
-      <label class="input-label">Initial Validator Scheme</label>
+      <label class="input-label" for="import-scheme">Validator scheme (use the active one for an existing address)</label>
       <select class="input" id="import-scheme">
         <option value="sphincs-c7">SPHINCS⁻ C7 (Default · ~106k gas)</option>
         <option value="stark-v2">True-ZK STARK v2 (Research · ~3.93M gas)</option>
       </select>
     </div>
     <div class="input-group">
-      <label class="input-label">
-        <span>2-of-2 Hardware Guardian Address (Optional — Leave Blank for Pure PQ)</span>
+      <div class="input-label">
+        <label for="import-guardian">2-of-2 Guardian Address (Optional — Leave Blank for Pure PQ)</label>
         <button type="button" class="btn-copy" id="btn-connect-guardian-import">Connect Wallet</button>
-      </label>
+      </div>
       <input class="input" id="import-guardian" placeholder="0x... (optional — blank for Pure Post-Quantum)" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="input-group">
+      <label class="input-label" for="import-address">Original deployed vault address (optional)</label>
+      <input class="input" id="import-address" placeholder="0x…" autocomplete="off" spellcheck="false">
+      <p class="modal-sub">After rotation, a validator upgrade or a guardian change, use the original address and current credentials on the deployment network. Without an address, the original creation inputs determine which vault opens.</p>
     </div>
     <button class="btn btn-primary" id="btn-confirm-import">Unlock Vault</button>
   </div>
@@ -824,39 +914,44 @@ textarea.input {
   <!-- ═══════ SCREEN: WATCH-ONLY / AIR-GAPPED / M-OF-N MULTISIG ═══════ -->
   <div class="screen" id="screen-watch">
     <div class="send-header">
-      <button class="btn-back" id="btn-watch-back">&larr;</button>
+      <button class="btn-back" aria-label="Go back" id="btn-watch-back">&larr;</button>
       <h2 class="send-title">Air-Gapped / M-of-N Multisig</h2>
     </div>
     <div class="alert alert-info">
       <strong>Zero Online Private Keys:</strong> Enter ONLY public commitments derived offline via <code>zk-ace-signer commitment</code>. Unsigned signing requests are exported as JSON for your air-gapped machine(s).
     </div>
     <div class="input-group">
-      <label class="input-label">Watch-Only Vault Type</label>
+      <label class="input-label" for="watch-mode-select">Watch-Only Vault Type</label>
       <select class="input" id="watch-mode-select">
         <option value="sphincs-c7">1-of-1 Air-Gapped SPHINCS⁻ C7 (Single Public idCom)</option>
         <option value="pq-multisig">M-of-N Post-Quantum Multisig / Social Recovery (PqMultisigValidator)</option>
       </select>
     </div>
     <div class="input-group" id="watch-single-wrap">
-      <label class="input-label">Public SPHINCS⁻ C7 Identity Commitment (32 bytes, 0x...)</label>
+      <label class="input-label" for="watch-idcom-input">Public SPHINCS⁻ C7 Identity Commitment (32 bytes, 0x...)</label>
       <input class="input" id="watch-idcom-input" placeholder="0x... (from offline `zk-ace-signer commitment`)" autocomplete="off" spellcheck="false">
     </div>
     <div id="watch-multisig-wrap" style="display:none">
       <div class="input-group">
-        <label class="input-label">Threshold M (e.g., 2 for 2-of-3 Social Recovery)</label>
+        <label class="input-label" for="watch-ms-threshold">Threshold M (e.g., 2 for 2-of-3 Social Recovery)</label>
         <input class="input" id="watch-ms-threshold" type="number" min="1" max="16" value="2">
       </div>
       <div class="input-group">
-        <label class="input-label">Public Signer Commitments (1 per line, up to 16 — auto-sorted canonically)</label>
+        <label class="input-label" for="watch-ms-signers">Public Signer Commitments (1 per line, up to 16 — auto-sorted canonically)</label>
         <textarea class="input" id="watch-ms-signers" placeholder="0x... (Signer 1 idCom)&#10;0x... (Signer 2 idCom)&#10;0x... (Signer 3 idCom)" autocomplete="off" spellcheck="false" style="min-height:94px;"></textarea>
       </div>
     </div>
     <div class="input-group">
-      <label class="input-label">
-        <span>2-of-2 Hardware Guardian Address (Optional — Blank for Pure PQ)</span>
+      <div class="input-label">
+        <label for="watch-guardian-input">2-of-2 Guardian Address (Optional — Blank for Pure PQ)</label>
         <button type="button" class="btn-copy" id="btn-connect-guardian-watch">Connect Wallet</button>
-      </label>
+      </div>
       <input class="input" id="watch-guardian-input" placeholder="0x... (optional)" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="input-group">
+      <label class="input-label" for="watch-address">Original deployed vault address (optional)</label>
+      <input class="input" id="watch-address" placeholder="0x…" autocomplete="off" spellcheck="false">
+      <p class="modal-sub">After rotation, a validator upgrade or a guardian change, use the original address and current credentials on the deployment network. Without an address, the original creation inputs determine which vault opens.</p>
     </div>
     <button class="btn btn-primary" id="btn-confirm-watch">Open Watch-Only Vault</button>
   </div>
@@ -896,7 +991,7 @@ textarea.input {
   <!-- ═══════ SCREEN: SEND ═══════ -->
   <div class="screen" id="screen-send">
     <div class="send-header">
-      <button class="btn-back" id="btn-send-back">&larr;</button>
+      <button class="btn-back" aria-label="Go back" id="btn-send-back">&larr;</button>
       <h2 class="send-title">Send / Execute</h2>
     </div>
 
@@ -914,7 +1009,7 @@ textarea.input {
 
     <div id="send-transfer-fields">
       <div class="input-group">
-        <label class="input-label">
+        <label class="input-label" for="send-asset">
           <span>Asset</span>
           <span id="send-available-label">Available: 0</span>
         </label>
@@ -922,12 +1017,12 @@ textarea.input {
       </div>
 
       <div class="input-group">
-        <label class="input-label">Recipient Address</label>
+        <label class="input-label" for="send-to">Recipient Address</label>
         <input class="input" id="send-to" placeholder="0x..." autocomplete="off" spellcheck="false">
       </div>
 
       <div class="amount-box">
-        <input class="amount-big-input" id="send-amount" type="text" placeholder="0.00" inputmode="decimal">
+        <input class="amount-big-input" id="send-amount" aria-label="Amount to send" type="text" placeholder="0.00" inputmode="decimal">
         <div class="amount-meta">
           <span id="send-usd-preview">$0.00</span>
           <button type="button" class="btn-copy" id="btn-send-max">MAX</button>
@@ -937,28 +1032,28 @@ textarea.input {
 
     <div id="send-contract-fields" style="display:none">
       <div class="input-group">
-        <label class="input-label">Target Contract Address</label>
+        <label class="input-label" for="exec-target">Target Contract Address</label>
         <input class="input" id="exec-target" placeholder="0x..." autocomplete="off" spellcheck="false">
       </div>
       <div class="input-group">
-        <label class="input-label">ETH Value (optional, default 0)</label>
+        <label class="input-label" for="exec-value">ETH Value (optional, default 0)</label>
         <input class="input" id="exec-value" placeholder="0" inputmode="decimal" autocomplete="off">
       </div>
       <div class="input-group">
-        <label class="input-label">ABI-Encoded Calldata (0x...)</label>
+        <label class="input-label" for="exec-data">ABI-Encoded Calldata (0x...)</label>
         <textarea class="input" id="exec-data" placeholder="0x..." autocomplete="off" spellcheck="false" style="min-height:74px;"></textarea>
       </div>
     </div>
 
     <div id="send-batch-fields" style="display:none">
       <div class="input-group">
-        <label class="input-label">
+        <label class="input-label" for="batch-json-input">
           <span>Atomic Batch JSON (Array of Calls or Safe Transaction Builder JSON)</span>
         </label>
         <textarea class="input" id="batch-json-input" placeholder='[{"to":"0x...","value":"0","data":"0x..."}]' autocomplete="off" spellcheck="false" style="min-height:110px;"></textarea>
       </div>
       <div style="font-size:0.74rem;color:var(--text-3);margin-bottom:12px;">
-        Executes all calls atomically via <code>ZkAceAccountV2.executeBatch(Call[])</code> in a single post-quantum UserOp.
+        Use raw hex calldata and quoted integer wei values. Safe method descriptions alone cannot be executed. Executes all calls atomically via <code>ZkAceAccountV2.executeBatch(Call[])</code> in a single post-quantum UserOp.
       </div>
     </div>
 
@@ -969,7 +1064,8 @@ textarea.input {
       <div class="fee-row"><span class="k">Estimation Source</span><span class="v" id="fee-source">—</span></div>
     </div>
 
-    <div id="send-inline-error"></div>
+    <div id="send-policy-error" role="status"></div>
+    <div id="send-inline-error" role="alert"></div>
 
     <button class="btn btn-primary" id="btn-authorize">
       🛡️ Authorize Post-Quantum UserOp
@@ -979,7 +1075,7 @@ textarea.input {
   <!-- ═══════ SCREEN: RECEIVE ═══════ -->
   <div class="screen" id="screen-receive">
     <div class="send-header">
-      <button class="btn-back" id="btn-receive-back">&larr;</button>
+      <button class="btn-back" aria-label="Go back" id="btn-receive-back">&larr;</button>
       <h2 class="send-title">Receive</h2>
     </div>
     <div class="qr-container">
@@ -1000,78 +1096,79 @@ textarea.input {
 
     <div class="section-label">On-Chain Security Controls</div>
     <div class="settings-group">
-      <div class="settings-item clickable" id="btn-pause">
-        <div>
-          <div class="settings-item-label" id="pause-label">Emergency Pause</div>
-          <div class="settings-item-desc" id="pause-desc">Freeze vault spending with a PQ-authorized UserOp.</div>
-        </div>
+      <button type="button" disabled class="settings-item clickable" id="btn-pause">
+        <span>
+          <span class="settings-item-label" id="pause-label">Emergency Pause</span>
+          <span class="settings-item-desc" id="pause-desc">Freeze vault spending with a PQ-authorized UserOp.</span>
+        </span>
         <span class="settings-item-arrow">&rsaquo;</span>
-      </div>
+      </button>
 
-      <div class="settings-item clickable" id="btn-sign-eip1271">
-        <div>
-          <div class="settings-item-label" id="eip1271-label">Sign Message / Digest (EIP-1271)</div>
-          <div class="settings-item-desc" id="eip1271-desc">Generate an account- &amp; epoch-scoped post-quantum EIP-1271 signature (with 2-of-2 EIP-712 cosignature if Hybrid).</div>
-        </div>
+      <button type="button" disabled class="settings-item clickable" id="btn-sign-eip1271">
+        <span>
+          <span class="settings-item-label" id="eip1271-label">Sign Message / Digest (EIP-1271)</span>
+          <span class="settings-item-desc" id="eip1271-desc">Generate an account- &amp; epoch-scoped post-quantum EIP-1271 signature (with 2-of-2 EIP-712 cosignature if Hybrid).</span>
+        </span>
         <span class="settings-item-arrow">&rsaquo;</span>
-      </div>
+      </button>
 
-      <div class="settings-item clickable" id="btn-invalidate-sigs">
-        <div>
-          <div class="settings-item-label" id="invalidate-label">Revoke All EIP-1271 Signatures</div>
-          <div class="settings-item-desc" id="invalidate-desc">Bump on-chain authEpoch to mass-revoke outstanding Permit2 / order signatures (works even while paused).</div>
-        </div>
+      <button type="button" disabled class="settings-item clickable" id="btn-invalidate-sigs">
+        <span>
+          <span class="settings-item-label" id="invalidate-label">Revoke All EIP-1271 Signatures</span>
+          <span class="settings-item-desc" id="invalidate-desc">Invalidate previous signatures. Existing token allowances are unchanged.</span>
+        </span>
         <span class="settings-item-arrow">&rsaquo;</span>
-      </div>
+      </button>
 
-      <div class="settings-item clickable" id="btn-rotate">
-        <div>
-          <div class="settings-item-label" id="rotate-label">Rotate Identity (48h Timelock)</div>
-          <div class="settings-item-desc" id="rotate-desc">Replace your 24-word recovery key without moving funds.</div>
-        </div>
+      <button type="button" disabled class="settings-item clickable" id="btn-rotate">
+        <span>
+          <span class="settings-item-label" id="rotate-label">Rotate Identity (48h Timelock)</span>
+          <span class="settings-item-desc" id="rotate-desc">Replace your current signer credentials without moving funds.</span>
+        </span>
         <span class="settings-item-arrow">&rsaquo;</span>
-      </div>
-      <div class="settings-item clickable" id="btn-cancel-rotate" style="display:none">
-        <div>
-          <div class="settings-item-label" style="color:var(--red)">Cancel Pending Identity Rotation</div>
-          <div class="settings-item-desc">Immediately abort the queued rotation (allowed even while paused).</div>
-        </div>
+      </button>
+      <button type="button" disabled class="settings-item clickable" id="btn-cancel-rotate" style="display:none">
+        <span>
+          <span class="settings-item-label" style="color:var(--red)">Cancel Pending Identity Rotation</span>
+          <span class="settings-item-desc">Immediately abort the queued rotation (allowed even while paused).</span>
+        </span>
         <span class="settings-item-arrow">&rsaquo;</span>
-      </div>
+      </button>
 
-      <div class="settings-item clickable" id="btn-upgrade-validator">
-        <div>
-          <div class="settings-item-label" id="upgrade-label">Upgrade Validator (48h Timelock)</div>
-          <div class="settings-item-desc" id="upgrade-desc">Switch between SPHINCS⁻ C7, True-ZK STARK v2, or a future PQ precompile validator.</div>
-        </div>
+      <button type="button" disabled class="settings-item clickable" id="btn-upgrade-validator">
+        <span>
+          <span class="settings-item-label" id="upgrade-label">Upgrade Validator (48h Timelock)</span>
+          <span class="settings-item-desc" id="upgrade-desc">Switch between SPHINCS⁻ C7, True-ZK STARK v2, or a future PQ precompile validator.</span>
+        </span>
         <span class="settings-item-arrow">&rsaquo;</span>
-      </div>
-      <div class="settings-item clickable" id="btn-cancel-upgrade" style="display:none">
-        <div>
-          <div class="settings-item-label" style="color:var(--red)">Cancel Pending Validator Upgrade</div>
-          <div class="settings-item-desc">Abort the queued validator contract upgrade.</div>
-        </div>
+      </button>
+      <button type="button" disabled class="settings-item clickable" id="btn-cancel-upgrade" style="display:none">
+        <span>
+          <span class="settings-item-label" style="color:var(--red)">Cancel Pending Validator Upgrade</span>
+          <span class="settings-item-desc">Abort the queued validator contract upgrade.</span>
+        </span>
         <span class="settings-item-arrow">&rsaquo;</span>
-      </div>
+      </button>
 
-      <div class="settings-item clickable" id="btn-guardian">
-        <div>
-          <div class="settings-item-label" id="guardian-label">2-of-2 Hardware Guardian (48h Timelock)</div>
-          <div class="settings-item-desc" id="guardian-desc">Add/rotate a classical ECDSA hardware cosigner, or Quantum Sunset back to Pure PQ.</div>
-        </div>
+      <button type="button" disabled class="settings-item clickable" id="btn-guardian">
+        <span>
+          <span class="settings-item-label" id="guardian-label">2-of-2 Guardian (48h Timelock)</span>
+          <span class="settings-item-desc" id="guardian-desc">Add/rotate a classical ECDSA cosigner, or Quantum Sunset back to Pure PQ.</span>
+        </span>
         <span class="settings-item-arrow">&rsaquo;</span>
-      </div>
-      <div class="settings-item clickable" id="btn-cancel-guardian" style="display:none">
-        <div>
-          <div class="settings-item-label" style="color:var(--red)">Cancel Pending Guardian Update</div>
-          <div class="settings-item-desc">Abort the queued guardian change or Quantum Sunset (allowed even while paused).</div>
-        </div>
+      </button>
+      <button type="button" disabled class="settings-item clickable" id="btn-cancel-guardian" style="display:none">
+        <span>
+          <span class="settings-item-label" style="color:var(--red)">Cancel Pending Guardian Update</span>
+          <span class="settings-item-desc">Abort the queued guardian change or Quantum Sunset (allowed even while paused).</span>
+        </span>
         <span class="settings-item-arrow">&rsaquo;</span>
-      </div>
+      </button>
     </div>
 
     <div class="section-label">Live On-Chain State</div>
     <div class="settings-group">
+      <div class="settings-item"><div><div class="settings-item-label">Recovery address and network</div><div class="settings-item-desc" id="settings-backup">—</div></div></div>
       <div class="settings-item"><div><div class="settings-item-label">Vault Deployment</div><div class="settings-item-desc" id="settings-deployed">—</div></div></div>
       <div class="settings-item"><div><div class="settings-item-label">Active Validator</div><div class="settings-item-desc" id="settings-validator">—</div></div></div>
       <div class="settings-item"><div><div class="settings-item-label">Custody Mode / Guardian</div><div class="settings-item-desc" id="settings-guardian">—</div></div></div>
@@ -1089,28 +1186,11 @@ textarea.input {
       <div class="settings-item"><div><div class="settings-item-label">StarkVerifierV2</div><div class="settings-item-desc" id="addr-stark">—</div></div></div>
       <div class="settings-item"><div><div class="settings-item-label">PqMultisigValidator (M-of-N)</div><div class="settings-item-desc" id="addr-multisig">—</div></div></div>
       <div class="settings-item"><div><div class="settings-item-label">ERC-4337 EntryPoint v0.7</div><div class="settings-item-desc" id="addr-ep">—</div></div></div>
+      <div class="settings-item"><div><div class="settings-item-label">EntryPoint SenderCreator</div><div class="settings-item-desc" id="addr-sc">—</div></div></div>
       <div class="settings-item"><div><div class="settings-item-label">Universal CREATE2 Deployer</div><div class="settings-item-desc" id="addr-c2">—</div></div></div>
     </div>
 
-    <div class="section-label">Custom RPC &amp; Bundler Override (Dev Testing Only)</div>
-    <div class="settings-group" style="background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:14px;">
-      <div class="input-group">
-        <label class="input-label">JSON-RPC URL (optional — verified strictly by chainId + contract bytecode)</label>
-        <input class="input" id="custom-rpc-input" placeholder="Default public RPC (Preview Only until v2 deploys)">
-      </div>
-      <div class="input-group">
-        <label class="input-label">ERC-4337 v0.7 Bundler URL (optional)</label>
-        <input class="input" id="custom-bundler-input" placeholder="Default Pimlico public bundler">
-      </div>
-      <div class="input-group">
-        <label class="input-label">ERC-7677 Paymaster URL (optional — gasless / ERC-20 gas sponsorship)</label>
-        <input class="input" id="custom-paymaster-input" placeholder="Optional https://... ERC-7677 paymaster endpoint">
-      </div>
-      <div style="display:flex;gap:8px;">
-        <button type="button" class="btn btn-primary btn-sm" id="btn-save-rpc">Save Endpoints</button>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-rpc">Reset Default</button>
-      </div>
-    </div>
+    <button class="btn btn-secondary" id="open-support" type="button">Network settings, receipts and support</button>
   </div>
 
   <!-- NAV TABS -->
@@ -1122,113 +1202,138 @@ textarea.input {
   </div>
 
   <!-- MODAL: IDENTITY ROTATION -->
-  <div class="modal-backdrop" id="modal-rotate">
+  <dialog class="modal-backdrop" id="modal-rotate" aria-labelledby="rotate-title">
     <div class="modal-card">
-      <div class="modal-title">Rotate Vault Identity (48h Timelock)</div>
+      <div class="modal-title" id="rotate-title">Rotate Vault Identity (48h Timelock)</div>
+      <p class="modal-sub">Keep the original vault address and network with your new backup. You will need them to reopen this vault after confirmation.</p>
+      <p id="rotate-backup" class="modal-sub" style="overflow-wrap:anywhere"></p>
+      <div id="rotate-online">
       <div class="modal-sub">Generate a fresh 24-word phrase or paste an existing one. After proposing, wait 48 hours and confirm — or cancel anytime.</div>
       <div style="display:flex;gap:8px;margin-bottom:10px;">
         <button type="button" class="btn btn-secondary btn-sm" id="btn-rotate-gen">Generate Fresh 24 Words</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-rotate-copy" style="display:none">Copy Words</button>
       </div>
       <div class="input-group">
-        <label class="input-label">New 24-Word Recovery Phrase</label>
-        <textarea class="input" id="rotate-mnemonic-input" placeholder="Paste or generate 24 BIP-39 words..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+        <label class="input-label" for="rotate-mnemonic-input">New English BIP-39 phrase (12, 15, 18, 21 or 24 words)</label>
+        <textarea class="input" id="rotate-mnemonic-input" placeholder="Enter a test phrase or generate 24 words" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+      </div>
+      </div>
+      <div id="rotate-offline" hidden>
+        <div id="rotate-threshold-wrap" class="input-group">
+          <label class="input-label" for="rotate-threshold">New signer threshold</label>
+          <input class="input" id="rotate-threshold" type="number" min="1" max="16">
+        </div>
+        <div class="input-group">
+          <label class="input-label" for="rotate-commitments" id="rotate-commitments-label">New public commitments</label>
+          <textarea class="input" id="rotate-commitments" placeholder="0x… (public commitments only)" spellcheck="false"></textarea>
+        </div>
       </div>
       <label class="checkbox-row">
         <input type="checkbox" id="chk-rotate-saved">
-        <span>I have written down the NEW 24-word recovery phrase offline.</span>
+        <span>I have backed up the new credentials, signer configuration and original vault address offline.</span>
       </label>
-      <div id="rotate-modal-error"></div>
+      <div id="rotate-modal-error" role="alert"></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="btn-rotate-cancel-modal">Close</button>
         <button type="button" class="btn btn-primary" id="btn-rotate-submit">Propose Rotation</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- MODAL: VALIDATOR UPGRADE -->
-  <div class="modal-backdrop" id="modal-upgrade">
+  <dialog class="modal-backdrop" id="modal-upgrade" aria-labelledby="upgrade-title">
     <div class="modal-card">
-      <div class="modal-title">Upgrade Post-Quantum Validator</div>
-      <div class="modal-sub">Schedule a 48-hour timelocked upgrade of this vault's on-chain <code>IPqValidator</code> module without moving assets or changing your address.</div>
+      <div class="modal-title" id="upgrade-title">Upgrade Post-Quantum Validator</div>
+      <div class="modal-sub">Save the original vault address for re-import. Schedule a 48-hour timelocked upgrade of this vault's on-chain <code>IPqValidator</code> module without moving assets or changing your address.</div>
       <div class="input-group">
-        <label class="input-label">Target Validator Preset</label>
+        <label class="input-label" for="upgrade-preset">Target Validator Preset</label>
         <select class="input" id="upgrade-preset">
           <option value="sphincs-c7">SphincsC7Validator (Keccak-256 · ~106k gas)</option>
+          <option value="pq-multisig">PqMultisigValidator (M-of-N Post-Quantum Multisig)</option>
           <option value="stark-v2">StarkVerifierV2 (True-ZK 128-row Poseidon2 · ~3.93M gas)</option>
           <option value="custom">Custom IPqValidator Contract Address</option>
         </select>
       </div>
       <div class="input-group" id="upgrade-custom-addr-wrap" style="display:none">
-        <label class="input-label">Custom IPqValidator Address</label>
+        <label class="input-label" for="upgrade-custom-addr">Custom IPqValidator Address</label>
         <input class="input" id="upgrade-custom-addr" placeholder="0x...">
       </div>
       <div class="input-group" id="upgrade-custom-com-wrap" style="display:none">
-        <label class="input-label">New Validator Commitment (bytes32)</label>
+        <label class="input-label" for="upgrade-custom-com">New Validator Commitment (bytes32)</label>
         <input class="input" id="upgrade-custom-com" placeholder="0x... (64 hex chars)">
+      </div>
+      <div class="alert alert-warn" id="upgrade-manual-note" hidden>
+        Enter the public commitment only. Keep the original address and network. STARK requires a compatible phrase-based signer. Custom validators require a compatible external client. The RPC checks whether the target accepts the commitment.
       </div>
       <div class="alert alert-info" id="upgrade-auto-note">
         Your matching commitment for the selected validator is automatically derived from your unlocked recovery phrase inside the Web Worker.
       </div>
-      <div id="upgrade-modal-error"></div>
+      <div id="upgrade-modal-error" role="alert"></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="btn-upgrade-cancel-modal">Close</button>
         <button type="button" class="btn btn-primary" id="btn-upgrade-submit">Propose Upgrade</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- MODAL: 2-OF-2 HYBRID GUARDIAN / QUANTUM SUNSET -->
-  <div class="modal-backdrop" id="modal-guardian">
+  <dialog class="modal-backdrop" id="modal-guardian" aria-labelledby="guardian-title">
     <div class="modal-card">
-      <div class="modal-title">2-of-2 Hardware Guardian (48h Timelock)</div>
-      <div class="modal-sub">Enable or rotate a classical ECDSA hardware cosigner (Ledger / MetaMask) alongside your post-quantum validator — or schedule a <strong>Quantum Sunset</strong> back to Pure Post-Quantum (<code>0x000...000</code>).</div>
+      <div class="modal-title" id="guardian-title">2-of-2 Guardian (48h Timelock)</div>
+      <div class="modal-sub">Keep the original vault address and network with your backup — changing or sunsetting a guardian requires the deployed vault address on future re-import. Enable or rotate a classical ECDSA cosigner via a compatible EIP-1193 wallet alongside your post-quantum validator — or schedule a <strong>Quantum Sunset</strong> back to Pure Post-Quantum (<code>0x000...000</code>).</div>
+      <p id="guardian-backup" class="modal-sub" style="overflow-wrap:anywhere"></p>
       <div class="input-group">
-        <label class="input-label">Action</label>
+        <label class="input-label" for="guardian-action-select">Action</label>
         <select class="input" id="guardian-action-select">
-          <option value="set">Enable / Rotate Hardware ECDSA Guardian (2-of-2 Hybrid)</option>
+          <option value="set">Enable / Rotate ECDSA Guardian (2-of-2 Hybrid)</option>
           <option value="sunset">Quantum Sunset — Remove ECDSA Guardian (Pure Post-Quantum)</option>
         </select>
       </div>
       <div class="input-group" id="guardian-addr-wrap">
-        <label class="input-label">
-          <span>New Hardware Guardian Address</span>
+        <div class="input-label">
+          <label for="guardian-new-addr">New Guardian Address</label>
           <button type="button" class="btn-copy" id="btn-connect-guardian-modal">Connect Wallet</button>
-        </label>
-        <input class="input" id="guardian-new-addr" placeholder="0x... (Ledger / MetaMask / Rabby)" autocomplete="off" spellcheck="false">
+        </div>
+        <input class="input" id="guardian-new-addr" placeholder="0x... (guardian address)" autocomplete="off" spellcheck="false">
       </div>
       <div class="alert alert-info" id="guardian-sunset-note" style="display:none">
         Quantum Sunset schedules <code>proposeGuardianUpdate(address(0))</code>. After 48 hours and confirmation, all ECDSA verification is permanently disabled until you re-enable it.
       </div>
-      <div id="guardian-modal-error"></div>
+      <div id="guardian-modal-error" role="alert"></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="btn-guardian-cancel-modal">Close</button>
         <button type="button" class="btn btn-primary" id="btn-guardian-submit">Propose Guardian Change</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- MODAL: EIP-1271 POST-QUANTUM MESSAGE SIGNER -->
-  <div class="modal-backdrop" id="modal-eip1271">
+  <dialog class="modal-backdrop" id="modal-eip1271" aria-labelledby="eip1271-title">
     <div class="modal-card">
-      <div class="modal-title">Sign EIP-1271 Message / Digest</div>
+      <div class="modal-title" id="eip1271-title">Sign EIP-1271 Message / Digest</div>
       <div class="modal-sub">Produce a post-quantum EIP-1271 signature bound to your vault's active <code>guardian</code> and <code>authEpoch</code> (preventing post-Quantum-Sunset or post-revocation replay).</div>
       <div class="input-group">
-        <label class="input-label">Plain Text Message (EIP-191 hashed) or Raw 32-Byte Digest (0x...)</label>
+        <label class="input-label" for="eip1271-mode">Signing mode</label>
+        <select class="input" id="eip1271-mode">
+          <option value="auto">Auto (exact 32-byte hex is a digest)</option>
+          <option value="text">Message (EIP-191, preserve whitespace)</option>
+          <option value="digest">Raw 32-byte hex digest</option>
+        </select>
+        <label class="input-label" for="eip1271-input">Message or digest</label>
         <textarea class="input" id="eip1271-input" placeholder="Enter message text or 0x... (64 hex chars)" autocomplete="off" spellcheck="false" style="min-height:76px;"></textarea>
       </div>
-      <div id="eip1271-modal-error"></div>
+      <div id="eip1271-modal-error" role="alert"></div>
       <div id="eip1271-result-wrap" style="display:none;margin-top:10px;">
         <div class="alert alert-info" id="eip1271-verify-status"></div>
         <div class="input-group">
-          <label class="input-label"><span>EIP-1271 Digest (bytes32)</span></label>
+          <label class="input-label" for="eip1271-digest-out"><span>EIP-1271 Digest (bytes32)</span></label>
           <input class="input" id="eip1271-digest-out" readonly style="font-family:var(--font-mono);font-size:0.74rem;">
         </div>
         <div class="input-group">
-          <label class="input-label">
-            <span>Signature Bytes</span>
+          <div class="input-label">
+            <label for="eip1271-sig-out">Signature Bytes</label>
             <button type="button" class="btn-copy" id="btn-eip1271-copy">Copy Signature</button>
-          </label>
+          </div>
           <textarea class="input" id="eip1271-sig-out" readonly style="min-height:84px;font-size:0.72rem;"></textarea>
         </div>
       </div>
@@ -1237,46 +1342,47 @@ textarea.input {
         <button type="button" class="btn btn-primary" id="btn-eip1271-submit">Sign with Post-Quantum Key</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- MODAL: AIR-GAPPED / OFFLINE SIGNING HANDOFF -->
-  <div class="modal-backdrop" id="modal-airgap">
+  <dialog class="modal-backdrop" id="modal-airgap" aria-labelledby="airgap-title">
     <div class="modal-card">
       <div class="modal-title" id="airgap-title">Air-Gapped Offline Post-Quantum Signature</div>
-      <div class="modal-sub" id="airgap-sub">Transfer this unsigned <code>zkace-signing-request/2</code> JSON to your offline machine, run <code>zk-ace-signer sign-request</code> (and <code>assemble-multisig</code> for M-of-N), then paste the resulting signature hex or SignedBundle JSON below.</div>
+      <div class="modal-sub" id="airgap-sub">Transfer this unsigned <code>zkace-signing-request/2</code> JSON to your offline machine, run <code>zk-ace-signer sign-request</code> (and <code>assemble-multisig</code> for M-of-N), verify the digest independently and paste the assembled hex or single-signer bundle below. Multisig and message checks use read-only RPC and share the signature with the configured endpoint.</div>
       <div class="input-group">
-        <label class="input-label">
-          <span>1. Unsigned Signing Request JSON</span>
+        <div class="input-label">
+          <label for="airgap-req-out">1. Unsigned Signing Request JSON</label>
           <span style="display:flex;gap:6px;">
             <button type="button" class="btn-copy" id="btn-airgap-copy-req">Copy JSON</button>
             <button type="button" class="btn-copy" id="btn-airgap-dl-req">Download</button>
           </span>
-        </label>
+        </div>
         <textarea class="input" id="airgap-req-out" readonly style="min-height:110px;font-size:0.72rem;"></textarea>
       </div>
       <div class="input-group">
-        <label class="input-label">2. Paste Offline-Signed PQ Signature (0x... hex or SignedBundle JSON)</label>
+        <label class="input-label" for="airgap-sig-input">2. Paste Offline-Signed PQ Signature (0x... hex or SignedBundle JSON)</label>
         <textarea class="input" id="airgap-sig-input" placeholder="0x... (3,704B SPHINCS- C7, M-of-N assembled hex, or SignedBundle JSON)" autocomplete="off" spellcheck="false" style="min-height:84px;font-size:0.72rem;"></textarea>
       </div>
-      <div id="airgap-modal-error"></div>
+      <div id="airgap-modal-error" role="alert"></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="btn-airgap-cancel">Cancel</button>
         <button type="button" class="btn btn-primary" id="btn-airgap-submit">Verify &amp; Continue</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- OVERLAY -->
-  <div class="proof-overlay" id="proof-overlay">
+  <dialog class="proof-overlay" id="proof-overlay" aria-labelledby="proof-status" aria-describedby="proof-detail">
     <div class="proof-shield">
       <div class="proof-ring"></div>
       <div class="proof-ring"></div>
       <div class="proof-ring"></div>
       <div class="proof-core-icon">🛡️</div>
     </div>
-    <div class="proof-status" id="proof-status">Working in Isolated Web Worker</div>
+    <div class="proof-status" id="proof-status" role="status">Working in Isolated Web Worker</div>
     <div class="proof-detail" id="proof-detail">Please wait...</div>
-  </div>
+    <button type="button" id="btn-check-later" class="btn btn-secondary" hidden>Check later</button>
+  </dialog>
 
 </div>
 

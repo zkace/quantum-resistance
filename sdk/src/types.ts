@@ -14,6 +14,9 @@ export interface Erc7677PaymasterResult {
   paymasterData?: Hex;
   paymasterVerificationGasLimit?: Hex | bigint;
   paymasterPostOpGasLimit?: Hex | bigint;
+  callGasLimit?: Hex | bigint;
+  verificationGasLimit?: Hex | bigint;
+  preVerificationGas?: Hex | bigint;
   isFinal?: boolean;
 }
 
@@ -26,13 +29,19 @@ export interface ZkAceWitnessV2 {
   nonce: bigint;
   /** Validator scheme. Defaults to 'sphincs-c7' (~106k gas, 3,704 B, pure Keccak-256). */
   scheme?: ValidatorScheme;
-  /** Vault account address. When provided, automatically scopes `pqUserOpMessage(account, guardian, authEpoch, userOpHash)`. */
+  /** Required by authorizeUserOp. Higher-level builders supply the account to scope `pqUserOpMessage(account, guardian, authEpoch, userOpHash)`. */
   account?: Address;
   /** Active hardware ECDSA guardian (`0x000...000` for Pure Post-Quantum mode). */
   guardian?: Address;
   /** Current on-chain `authEpoch` (starts at 0; increments on rotation/upgrade/guardian update/invalidateSignatures). */
   authEpoch?: bigint;
 }
+
+/** Witness required for v2 UserOperation authorization (`account` is mandatory at compile time). */
+export type ZkAceUserOpWitnessV2 = ZkAceWitnessV2 & { account: Address };
+
+/** Witness required for v2 EIP-1271 authorization (`account` is mandatory at compile time). */
+export type ZkAceEip1271WitnessV2 = Omit<ZkAceWitnessV2, 'nonce'> & { account: Address };
 
 export interface HybridEip712Domain {
   name: 'ZK-ACE Vault';

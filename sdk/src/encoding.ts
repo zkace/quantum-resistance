@@ -1,4 +1,4 @@
-import { encodeFunctionData, encodePacked, keccak256, type Address, type Hex } from 'viem';
+import { encodeAbiParameters, isAddress, encodeFunctionData, encodePacked, keccak256, type Address, type Hex } from 'viem';
 import type {
   AccountCall,
   HybridEip1271TypedData,
@@ -65,14 +65,58 @@ export const ZERO_ADDRESS: Address = '0x0000000000000000000000000000000000000000
 
 export function packUint128Pair(high: bigint, low: bigint): Hex {
   const limit = 1n << 128n;
-  if (high < 0n || low < 0n || high >= limit || low >= limit) {
+  if (typeof high !== 'bigint' || typeof low !== 'bigint' || high < 0n || low < 0n || high >= limit || low >= limit) {
     throw new Error('Packed uint128 value out of range');
   }
   return ('0x' + high.toString(16).padStart(32, '0') + low.toString(16).padStart(32, '0')) as Hex;
 }
 
+export function checkFactory(op: Pick<UserOperationV07, 'factory' | 'factoryData'>) {
+  if (op.factory == null && op.factoryData == null) return;
+  if (!op.factory || !isAddress(op.factory) || op.factory === ZERO_ADDRESS ||
+      !op.factoryData || !/^0x(?:[0-9a-f]{2})+$/i.test(op.factoryData)) {
+    throw new Error('Provide both a valid factory and factoryData or neither.');
+  }
+}
+
+function validateOperation(op: UserOperationV07) {
+  checkFactory(op);
+  if (!isAddress(op.sender) || op.sender === ZERO_ADDRESS) throw new Error('Invalid UserOperation sender.');
+  const bytes = (data: unknown) => typeof data === 'string' && /^0x(?:[0-9a-f]{2})*$/i.test(data);
+  if (!bytes(op.callData) || !bytes(op.signature)) throw new Error('Expected byte-aligned callData and signature.');
+  for (const n of [op.nonce, op.preVerificationGas]) {
+    if (typeof n !== 'bigint' || n < 0n || n >= 1n << 256n) throw new Error('UserOperation uint256 out of range.');
+  }
+  if (op.maxPriorityFeePerGas > op.maxFeePerGas) throw new Error('Priority fee exceeds maximum fee.');
+  const gas = [op.callGasLimit, op.verificationGasLimit, op.maxPriorityFeePerGas, op.maxFeePerGas];
+  if (op.paymaster != null) {
+    if (!isAddress(op.paymaster) || op.paymaster === ZERO_ADDRESS || !bytes(op.paymasterData ?? '0x')) {
+      throw new Error('Invalid paymaster address or data.');
+    }
+    gas.push(op.paymasterVerificationGasLimit ?? 0n, op.paymasterPostOpGasLimit ?? 0n);
+  } else if (op.paymasterData != null || op.paymasterVerificationGasLimit != null || op.paymasterPostOpGasLimit != null) {
+    throw new Error('Paymaster fields require a paymaster.');
+  }
+  if (gas.some(n => typeof n !== 'bigint' || n < 0n || n >= 1n << 128n)) throw new Error('Gas uint128 out of range.');
+}
+
+/** EntryPoint v0.7 getUserOpHash for the finalized fields, without a provider. */
+export function computeUserOpHashV07(op: UserOperationV07, chainId: bigint, entryPoint: Address = ENTRYPOINT_V07): Hex {
+  if (typeof chainId !== 'bigint' || chainId <= 0n || chainId >= 1n << 256n) throw new Error('Invalid chainId.');
+  const p = packUserOperation(op);
+  const inner = keccak256(encodeAbiParameters(
+    [{ type: 'address' }, { type: 'uint256' }, { type: 'bytes32' }, { type: 'bytes32' },
+      { type: 'bytes32' }, { type: 'uint256' }, { type: 'bytes32' }, { type: 'bytes32' }],
+    [p.sender, p.nonce, keccak256(p.initCode), keccak256(p.callData), p.accountGasLimits,
+      p.preVerificationGas, p.gasFees, keccak256(p.paymasterAndData)],
+  ));
+  return keccak256(encodeAbiParameters([{ type: 'bytes32' }, { type: 'address' }, { type: 'uint256' }],
+    [inner, entryPoint, chainId]));
+}
+
 /** Convert an unpacked v0.7 UserOperation into the PackedUserOperation struct for EntryPoint.getUserOpHash. */
 export function packUserOperation(op: UserOperationV07): PackedUserOperationV07 {
+  validateOperation(op);
   const initCode: Hex =
     op.factory && op.factoryData
       ? (`${op.factory}${op.factoryData.slice(2)}` as Hex)
@@ -80,10 +124,9 @@ export function packUserOperation(op: UserOperationV07): PackedUserOperationV07 
 
   let paymasterAndData: Hex = '0x';
   if (op.paymaster) {
-    const pmVer = (op.paymasterVerificationGasLimit ?? 0n).toString(16).padStart(32, '0');
-    const pmPost = (op.paymasterPostOpGasLimit ?? 0n).toString(16).padStart(32, '0');
+    const limits = packUint128Pair(op.paymasterVerificationGasLimit ?? 0n, op.paymasterPostOpGasLimit ?? 0n);
     const pmData = op.paymasterData ? op.paymasterData.slice(2) : '';
-    paymasterAndData = `${op.paymaster}${pmVer}${pmPost}${pmData}` as Hex;
+    paymasterAndData = `${op.paymaster}${limits.slice(2)}${pmData}` as Hex;
   }
 
   return {
@@ -101,6 +144,7 @@ export function packUserOperation(op: UserOperationV07): PackedUserOperationV07 
 
 /** Serialize an unpacked v0.7 UserOperation for ERC-4337 bundler JSON-RPC calls. */
 export function serializeUserOpV07(op: UserOperationV07): Record<string, string | null> {
+  validateOperation(op);
   const toHex = (n: bigint) => `0x${n.toString(16)}`;
   const obj: Record<string, string | null> = {
     sender: op.sender,
@@ -128,12 +172,12 @@ export function serializeUserOpV07(op: UserOperationV07): Record<string, string 
 
 /** Dummy signature of the exact canonical length for `eth_estimateUserOperationGas` simulations. */
 export function dummySignatureForScheme(scheme: ValidatorScheme, hybrid: boolean = false): Hex {
-  const ecSuffix = hybrid ? '00'.repeat(65) : '';
+  const ecSuffix = hybrid ? '11'.repeat(65) : '';
   if (scheme === 'sphincs-c7') {
-    return (`0x${'00'.repeat(3704)}${ecSuffix}`) as Hex;
+    return (`0x${'11'.repeat(3704)}${ecSuffix}`) as Hex;
   }
   // Typical compact STARK v2 proof length (~25 KB)
-  return (`0x${'00'.repeat(25_000)}${ecSuffix}`) as Hex;
+  return (`0x${'11'.repeat(25_000)}${ecSuffix}`) as Hex;
 }
 
 /**
@@ -253,7 +297,8 @@ export function serializeTypedDataForEip1193(
       domain: {
         name: typedData.domain.name,
         version: typedData.domain.version,
-        chainId: Number(typedData.domain.chainId),
+        chainId: typedData.domain.chainId <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? Number(typedData.domain.chainId) : typedData.domain.chainId.toString(),
         verifyingContract: typedData.domain.verifyingContract,
       },
       types: {
@@ -267,13 +312,38 @@ export function serializeTypedDataForEip1193(
   );
 }
 
-/** Packs a 2-of-2 Hybrid signature as `pqSignature || ecdsaSignature (strictly 65 bytes)`. */
-export function packHybridSignature(pqSignature: Hex, ecdsaSignature: Hex): Hex {
+const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+const SECP256K1_HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
+
+/**
+ * Validates a 65-byte ECDSA guardian signature for EIP-2 low-s canonicality
+ * (matching OpenZeppelin ECDSA.tryRecoverCalldata in ZkAceAccountV2.sol) and
+ * normalizes v in {0, 1} -> {27, 28}.
+ */
+export function normalizeGuardianSignature(ecdsaSignature: Hex): Hex {
   if (!/^0x[0-9a-fA-F]{130}$/.test(ecdsaSignature)) {
     throw new Error('Hybrid ECDSA guardian signature must be strictly 65 bytes (130 hex chars).');
   }
-  if (!/^0x[0-9a-fA-F]+$/.test(pqSignature) || pqSignature.length <= 2) {
+  const r = BigInt('0x' + ecdsaSignature.slice(2, 66));
+  const s = BigInt('0x' + ecdsaSignature.slice(66, 130));
+  const v = parseInt(ecdsaSignature.slice(130, 132), 16);
+  if (r === 0n || r >= SECP256K1_N) {
+    throw new Error('Invalid guardian signature r value.');
+  }
+  if (s === 0n || s > SECP256K1_HALF_N) {
+    throw new Error('Guardian signature has invalid or high-s value (EIP-2 malleable).');
+  }
+  if (![0, 1, 27, 28].includes(v)) {
+    throw new Error('Invalid guardian recovery byte.');
+  }
+  return (ecdsaSignature.slice(0, -2) + (v < 2 ? v + 27 : v).toString(16)) as Hex;
+}
+
+/** Packs a 2-of-2 Hybrid signature as `pqSignature || ecdsaSignature (strictly 65 bytes)`. */
+export function packHybridSignature(pqSignature: Hex, ecdsaSignature: Hex): Hex {
+  if (!/^0x(?:[0-9a-fA-F]{2})+$/.test(pqSignature)) {
     throw new Error('Hybrid PQ signature must be non-empty 0x-prefixed hex.');
   }
-  return (`${pqSignature}${ecdsaSignature.slice(2)}`) as Hex;
+  const normalizedEcdsa = normalizeGuardianSignature(ecdsaSignature);
+  return (pqSignature + normalizedEcdsa.slice(2)) as Hex;
 }

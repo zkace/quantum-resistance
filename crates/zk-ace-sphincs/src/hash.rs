@@ -8,7 +8,17 @@
 //!   bytes 24..28  word2 (chain_address or tree_height or 0)
 //!   bytes 28..32  word3 (hash_address or tree_index or 0)
 
+use sha2::{Digest, Sha256};
 use tiny_keccak::{Hasher, Keccak};
+
+/// Standard SHA-256 digest (used for BIP-39 checksum validation in offline/embedded signers).
+#[inline(always)]
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(data);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
 
 pub type U256 = [u64; 4]; // Big-endian word order: [0] = MSW
 

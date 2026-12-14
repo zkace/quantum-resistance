@@ -8,6 +8,7 @@ import {
   encodePacked,
   getCreate2Address,
   keccak256,
+  parseUnits,
   type Address,
   type Chain,
   type Hex,
@@ -17,6 +18,7 @@ import { ZK_ACE_ACCOUNT_V2_CREATION_CODE } from './account-bytecode';
 
 export type Scheme = 'sphincs-c7' | 'stark-v2' | 'pq-multisig';
 
+export const SENDER_CREATOR_V07: Address = '0xEFC2c1444eBCC4Db75e7613d20C6a62fF67A167C';
 export const ENTRY_POINT_V07: Address = '0x0000000071727De22E5E9d8BAf0edAc6f37da032';
 export const CREATE2_DEPLOYER: Address = '0x4e59b44847b379578588920ca78fbf26c0b4956c';
 
@@ -31,6 +33,7 @@ export const V2_CONTRACTS = {
 // Exact expected runtime bytecode hashes (keccak256 of eth_getCode)
 // Verified against Solc 0.8.28 artifacts + EVM immutable substitution for FactoryV2 & PqMultisigValidator
 export const EXPECTED_CODE_HASHES = {
+  senderCreatorV07: '0x283c9d14378f5f4c4e24045b87d621d48443fa5b4af7dd7180a599b3756a7689' as Hex,
   entryPointV07: '0x8db5ff695839d655407cc8490bb7a5d82337a86a6b39c3f0258aa6c3b582fc58' as Hex,
   create2Deployer: '0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989' as Hex,
   sphincsC7Validator: '0x0d6e4cc1666517f9c4d8debb13935e9ee2cf282a083884064bc8359d654b5b02' as Hex,
@@ -38,6 +41,9 @@ export const EXPECTED_CODE_HASHES = {
   pqMultisigValidator: '0x2bf4f66edea320e5674a3352e3be1b3fcf8ab47e731a7f83f760e165153ebc10' as Hex,
   factoryV2: '0xad70f27cc4b9c92efcee0ebcef4c81670010381678d2b167859972a7f264cffc' as Hex,
 } as const;
+
+// ZkAceAccountV2 runtime with the canonical v0.7 EntryPoint immutable.
+export const ACCOUNT_RUNTIME_HASH: Hex = '0xc2c4ed58c0d19e2acdfd695e7abae76a7499a65358a139c1abc170434974f944';
 
 export const ZERO_BYTES32: Hex = ('0x' + '0'.repeat(64)) as Hex;
 export const ZERO_ADDRESS: Address = '0x0000000000000000000000000000000000000000';
@@ -58,10 +64,63 @@ export interface ChainConfig {
   shortName: string;
   viemChain: Chain;
   defaultRpc: string;
+  fallbackRpcs: string[];
   defaultBundlerRpc: string;
+  defaultPaymasterRpc?: string;
   explorerUrl: string;
   tokens: TokenInfo[];
 }
+
+// Static references keep unrelated build variables out of client bundles.
+const configured: Record<string, string | undefined> = {
+  VITE_RPC_ARBITRUM: import.meta.env?.VITE_RPC_ARBITRUM,
+  VITE_RPC_BASE: import.meta.env?.VITE_RPC_BASE,
+  VITE_RPC_OPTIMISM: import.meta.env?.VITE_RPC_OPTIMISM,
+  VITE_RPC_ETHEREUM: import.meta.env?.VITE_RPC_ETHEREUM,
+  VITE_BUNDLER_ARBITRUM: import.meta.env?.VITE_BUNDLER_ARBITRUM,
+  VITE_BUNDLER_BASE: import.meta.env?.VITE_BUNDLER_BASE,
+  VITE_BUNDLER_OPTIMISM: import.meta.env?.VITE_BUNDLER_OPTIMISM,
+  VITE_BUNDLER_ETHEREUM: import.meta.env?.VITE_BUNDLER_ETHEREUM,
+  VITE_PAYMASTER_ARBITRUM: import.meta.env?.VITE_PAYMASTER_ARBITRUM,
+  VITE_PAYMASTER_BASE: import.meta.env?.VITE_PAYMASTER_BASE,
+  VITE_PAYMASTER_OPTIMISM: import.meta.env?.VITE_PAYMASTER_OPTIMISM,
+  VITE_PAYMASTER_ETHEREUM: import.meta.env?.VITE_PAYMASTER_ETHEREUM,
+};
+
+function envHttpsUrl(key: string): string | undefined {
+  const raw = configured[key]?.trim();
+  if (!raw) return undefined;
+  const endpoint = validateEndpointUrl(raw);
+  if (!endpoint.startsWith('https://')) throw new Error('Expected public HTTPS for ' + key);
+  return endpoint;
+}
+
+function buildRpcList(envKey: string, defaults: string[]): { defaultRpc: string; fallbackRpcs: string[] } {
+  const override = envHttpsUrl(envKey);
+  const ordered = override ? [override, ...defaults.filter((u) => u !== override)] : defaults;
+  return { defaultRpc: ordered[0], fallbackRpcs: ordered.slice(1) };
+}
+
+const ARB_RPCS = buildRpcList('VITE_RPC_ARBITRUM', [
+  'https://arb1.arbitrum.io/rpc',
+  'https://arbitrum-one-rpc.publicnode.com',
+  'https://1rpc.io/arb',
+]);
+const BASE_RPCS = buildRpcList('VITE_RPC_BASE', [
+  'https://mainnet.base.org',
+  'https://base-rpc.publicnode.com',
+  'https://1rpc.io/base',
+]);
+const OP_RPCS = buildRpcList('VITE_RPC_OPTIMISM', [
+  'https://mainnet.optimism.io',
+  'https://optimism-rpc.publicnode.com',
+  'https://1rpc.io/op',
+]);
+const ETH_RPCS = buildRpcList('VITE_RPC_ETHEREUM', [
+  'https://ethereum-rpc.publicnode.com',
+  'https://1rpc.io/eth',
+  'https://eth.llamarpc.com',
+]);
 
 export const CHAINS: Record<ChainConfig['slug'], ChainConfig> = {
   arbitrum: {
@@ -70,8 +129,10 @@ export const CHAINS: Record<ChainConfig['slug'], ChainConfig> = {
     name: 'Arbitrum One',
     shortName: 'Arbitrum',
     viemChain: arbitrum,
-    defaultRpc: 'https://arb1.arbitrum.io/rpc',
-    defaultBundlerRpc: 'https://public.pimlico.io/v2/42161/rpc',
+    defaultRpc: ARB_RPCS.defaultRpc,
+    fallbackRpcs: ARB_RPCS.fallbackRpcs,
+    defaultBundlerRpc: envHttpsUrl('VITE_BUNDLER_ARBITRUM') ?? 'https://public.pimlico.io/v2/42161/rpc',
+    defaultPaymasterRpc: envHttpsUrl('VITE_PAYMASTER_ARBITRUM'),
     explorerUrl: 'https://arbiscan.io',
     tokens: [
       { address: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18, icon: 'Ξ', coingeckoId: 'ethereum' },
@@ -88,8 +149,10 @@ export const CHAINS: Record<ChainConfig['slug'], ChainConfig> = {
     name: 'Base',
     shortName: 'Base',
     viemChain: base,
-    defaultRpc: 'https://mainnet.base.org',
-    defaultBundlerRpc: 'https://public.pimlico.io/v2/8453/rpc',
+    defaultRpc: BASE_RPCS.defaultRpc,
+    fallbackRpcs: BASE_RPCS.fallbackRpcs,
+    defaultBundlerRpc: envHttpsUrl('VITE_BUNDLER_BASE') ?? 'https://public.pimlico.io/v2/8453/rpc',
+    defaultPaymasterRpc: envHttpsUrl('VITE_PAYMASTER_BASE'),
     explorerUrl: 'https://basescan.org',
     tokens: [
       { address: '0x4200000000000000000000000000000000000006', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18, icon: 'Ξ', coingeckoId: 'ethereum' },
@@ -104,8 +167,10 @@ export const CHAINS: Record<ChainConfig['slug'], ChainConfig> = {
     name: 'OP Mainnet',
     shortName: 'Optimism',
     viemChain: optimism,
-    defaultRpc: 'https://mainnet.optimism.io',
-    defaultBundlerRpc: 'https://public.pimlico.io/v2/10/rpc',
+    defaultRpc: OP_RPCS.defaultRpc,
+    fallbackRpcs: OP_RPCS.fallbackRpcs,
+    defaultBundlerRpc: envHttpsUrl('VITE_BUNDLER_OPTIMISM') ?? 'https://public.pimlico.io/v2/10/rpc',
+    defaultPaymasterRpc: envHttpsUrl('VITE_PAYMASTER_OPTIMISM'),
     explorerUrl: 'https://optimistic.etherscan.io',
     tokens: [
       { address: '0x4200000000000000000000000000000000000006', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18, icon: 'Ξ', coingeckoId: 'ethereum' },
@@ -122,8 +187,10 @@ export const CHAINS: Record<ChainConfig['slug'], ChainConfig> = {
     name: 'Ethereum',
     shortName: 'Ethereum',
     viemChain: mainnet,
-    defaultRpc: 'https://ethereum-rpc.publicnode.com',
-    defaultBundlerRpc: 'https://public.pimlico.io/v2/1/rpc',
+    defaultRpc: ETH_RPCS.defaultRpc,
+    fallbackRpcs: ETH_RPCS.fallbackRpcs,
+    defaultBundlerRpc: envHttpsUrl('VITE_BUNDLER_ETHEREUM') ?? 'https://public.pimlico.io/v2/1/rpc',
+    defaultPaymasterRpc: envHttpsUrl('VITE_PAYMASTER_ETHEREUM'),
     explorerUrl: 'https://etherscan.io',
     tokens: [
       { address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18, icon: 'Ξ', coingeckoId: 'ethereum' },
@@ -186,6 +253,16 @@ export function buildMultisigConfig(
   return { threshold, sortedSigners: normalized, multisigIdCom };
 }
 
+/** viem rounds surplus decimals. Authorization must preserve the input exactly. */
+export function parseExactUnits(input: string, decimals: number): bigint {
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(input) || (input.split('.')[1]?.length ?? 0) > decimals) {
+    throw new Error('Enter a non-negative amount with at most ' + decimals + ' decimal places.');
+  }
+  const value = parseUnits(input, decimals);
+  if (value >= 1n << 256n) throw new Error('Amount exceeds uint256');
+  return value;
+}
+
 export interface ParsedBatchCall {
   target: Address;
   value: bigint;
@@ -196,12 +273,20 @@ export interface ParsedBatchCall {
  * Parses either a plain JSON array `[{"to":"0x...","value":"0","data":"0x..."}]` OR
  * a standard Safe Transaction Builder export `{"transactions":[...]}` for atomic `executeBatch`.
  */
-export function parseBatchCallsJson(rawJson: string, vaultAddress?: Address): ParsedBatchCall[] {
+export function parseBatchCallsJson(rawJson: string, vaultAddress?: Address, chainId?: number): ParsedBatchCall[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
   } catch {
     throw new Error('Batch payload must be valid JSON.');
+  }
+  if (chainId != null && parsed && typeof parsed === 'object' && 'chainId' in parsed &&
+      String(parsed.chainId) !== String(chainId)) {
+    throw new Error('Batch chainId does not match the selected network.');
+  }
+  const meta = (parsed as { meta?: { description?: unknown; createdFromSafeAddress?: unknown } } | null)?.meta;
+  if (String(meta?.description).includes('PREVIEW_ONLY_PRE_AUDIT')) {
+    throw new Error('This file is a Safe review preview. Compare it in the scanner only.');
   }
   const list = Array.isArray(parsed)
     ? parsed
@@ -224,14 +309,27 @@ export function parseBatchCallsJson(rawJson: string, vaultAddress?: Address): Pa
     if (!/^0x[0-9a-fA-F]{40}$/.test(rawTarget)) {
       throw new Error(`Batch call #${idx + 1} has invalid target address.`);
     }
+    if (rawTarget.toLowerCase() === String(meta?.createdFromSafeAddress).toLowerCase()) {
+      throw new Error('This call requires the original Safe as sender. It cannot be replayed by a vault.');
+    }
     if (vaultAddress && rawTarget.toLowerCase() === vaultAddress.toLowerCase()) {
       throw new Error(`Batch call #${idx + 1} targets the vault itself (use Settings for vault admin controls).`);
     }
+    if (obj.value != null && typeof obj.value !== 'string' && !Number.isSafeInteger(obj.value)) {
+      throw new Error('Use a quoted integer for the wei value in call #' + (idx + 1) + '.');
+    }
+    if ((obj.contractMethod || obj.contractInputsValues) && (!obj.data || obj.data === '0x')) {
+      throw new Error('Call #' + (idx + 1) + ' needs encoded calldata. Export raw hex data from Safe.');
+    }
+    if (obj.operation != null && String(obj.operation) !== '0') {
+      throw new Error('Only ordinary calls are supported in a batch.');
+    }
+    if (obj.data != null && typeof obj.data !== 'string') throw new Error('Expected hex calldata.');
     const rawVal = obj.value == null || obj.value === '' ? '0' : String(obj.value).trim();
     let value: bigint;
     try {
       value = BigInt(rawVal);
-      if (value < 0n) throw new Error('neg');
+      if (!rawVal || value < 0n || value >= 1n << 256n) throw new Error('neg');
     } catch {
       throw new Error(`Batch call #${idx + 1} has invalid wei value '${rawVal}'.`);
     }
@@ -424,7 +522,7 @@ export function buildHybridEip1271TypedData(params: {
 
 /**
  * Validates custom RPC / Bundler URLs.
- * Strictly permits `https://` or local loopback `http://127.0.0.1` / `http://localhost` / `http://[::1]`.
+ * Strictly permits `https://` or local loopback `http://127.0.0.1` / `http://localhost`.
  */
 export function validateEndpointUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -435,6 +533,7 @@ export function validateEndpointUrl(raw: string): string {
   } catch {
     throw new Error('Invalid endpoint URL format.');
   }
+  if (parsed.hash) throw new Error('Endpoint URLs must not include fragments.');
   if (parsed.username || parsed.password) {
     throw new Error('Endpoint URLs must not embed credentials.');
   }
@@ -444,7 +543,7 @@ export function validateEndpointUrl(raw: string): string {
   const host = parsed.hostname.toLowerCase();
   if (
     parsed.protocol === 'http:' &&
-    (host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1')
+    (host === '127.0.0.1' || host === 'localhost')
   ) {
     return parsed.toString();
   }

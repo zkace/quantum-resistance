@@ -2,14 +2,9 @@
 """
 ZK-ACE v2 — Automated Solidity/Yul <-> Lean 4 Source-to-Model Correspondence Gate
 ===============================================================================
-Mechanically cross-checks EVERY critical protocol constant, bitmask, SWAR magic,
-domain separator tag, timelock duration, field prime, extension polynomial, and
-bounds constant between `contracts/src/*.sol` and `formal/lean/ZkAceFormal/*.lean`.
-
-Fails CLOSED (exit 1) if any Solidity constant drifts from its Lean 4 formal model.
+Checks selected literal values and source patterns. This is a drift detector,
+not a proof that Solidity refines the Lean models.
 """
-
-from __future__ import annotations
 
 from pathlib import Path
 import re
@@ -21,7 +16,11 @@ LEAN_DIR = REPO_ROOT / "formal" / "lean" / "ZkAceFormal"
 
 
 def read(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
+    # Ignore documentation and commented-out code when checking definitions.
+    if path.suffix == ".sol":
+        return re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"--[^\n]*|/-.*?-/", "", text, flags=re.S)
 
 
 def must_match(text: str, pattern: str, label: str, errors: list[str]) -> str | None:
@@ -55,21 +54,21 @@ def main() -> int:
     lean_sphincs = read(LEAN_DIR / "SphincsC7.lean")
 
     eq("SPHINCS.SIG_SIZE",
-       norm_int(must_match(sol_sphincs, r"SIG_SIZE\s*=\s*(\d+)", "SphincsC7Validator.sol", errors) or "0"),
-       norm_int(must_match(lean_sphincs, r"def SIG_SIZE\s*:\s*Nat\s*:=\s*(\d+)", "SphincsC7.lean", errors) or "0"))
+       norm_int(must_match(sol_sphincs, r"SIG_SIZE\s*=\s*(\d+)\s*;", "SphincsC7Validator.sol", errors) or "0"),
+       norm_int(must_match(lean_sphincs, r"def SIG_SIZE\s*:\s*Nat\s*:=\s*(\d+)[ \t]*$", "SphincsC7.lean", errors) or "0"))
 
     for name in ("HMSG_DOMAIN_RAW", "HMSG_DOMAIN_USEROP", "HMSG_DOMAIN_EIP1271"):
-        sv = must_match(sol_sphincs, rf"{name}\s*=\s*(0x[0-9a-fA-F]+)", f"SphincsC7Validator.sol:{name}", errors)
-        lv = must_match(lean_sphincs, rf"def {name}\s*:\s*BitVec 256\s*:=\s*BitVec\.ofNat 256\s+(0x[0-9a-fA-F]+)", f"SphincsC7.lean:{name}", errors)
+        sv = must_match(sol_sphincs, rf"{name}\s*=\s*(0x[0-9a-fA-F]+)\s*;", f"SphincsC7Validator.sol:{name}", errors)
+        lv = must_match(lean_sphincs, rf"def {name}\s*:\s*BitVec 256\s*:=\s*BitVec\.ofNat 256\s+(0x[0-9a-fA-F]+)[ \t]*$", f"SphincsC7.lean:{name}", errors)
         if sv and lv:
             eq(f"SPHINCS.{name}", norm_hex(sv), norm_hex(lv))
 
     # SWAR constants in Yul vs Lean 4
     swar_pairs = [
-        ("MASK_129", r"and\(d,\s*(0x[0-9a-fA-F]+)\)", r"def MASK_129\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)"),
-        ("MASK_S1",  r"and\(digitSum,\s*(0x1C7[0-9a-fA-F]+)\)", r"def MASK_S1\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)"),
-        ("MASK_S2",  r"and\(digitSum,\s*(0x3F0[0-9a-fA-F]+)\)", r"def MASK_S2\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)"),
-        ("MUL_PACK", r"mul\(digitSum,\s*(0x[0-9a-fA-F]+)\)", r"def MUL_PACK\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)"),
+        ("MASK_129", r"and\(d,\s*(0x[0-9a-fA-F]+)\)", r"def MASK_129\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)[ \t]*$"),
+        ("MASK_S1",  r"and\(digitSum,\s*(0x1C7[0-9a-fA-F]+)\)", r"def MASK_S1\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)[ \t]*$"),
+        ("MASK_S2",  r"and\(digitSum,\s*(0x3F0[0-9a-fA-F]+)\)", r"def MASK_S2\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)[ \t]*$"),
+        ("MUL_PACK", r"mul\(digitSum,\s*(0x[0-9a-fA-F]+)\)", r"def MUL_PACK\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)[ \t]*$"),
     ]
     for label, spat, lpat in swar_pairs:
         sv = must_match(sol_sphincs, spat, f"SphincsC7Validator.sol:{label}", errors)
@@ -77,9 +76,9 @@ def main() -> int:
         if sv and lv:
             eq(f"SPHINCS.{label}", norm_hex(sv), norm_hex(lv))
 
-    # Target sum 151 & ERC-7913 invalid selector
-    sv_ts = must_match(sol_sphincs, r"eq\(.*?(151)\)", "SphincsC7Validator.sol:TARGET_SUM", errors)
-    lv_ts = must_match(lean_sphincs, r"def TARGET_SUM\s*:\s*Nat\s*:=\s*(\d+)", "SphincsC7.lean:TARGET_SUM", errors)
+    # Target sum
+    sv_ts = must_match(sol_sphincs, r"eq\(digitSum,\s*(\d+)\)", "SphincsC7Validator.sol:TARGET_SUM", errors)
+    lv_ts = must_match(lean_sphincs, r"def TARGET_SUM\s*:\s*Nat\s*:=\s*(\d+)[ \t]*$", "SphincsC7.lean:TARGET_SUM", errors)
     if sv_ts and lv_ts:
         eq("SPHINCS.TARGET_SUM", norm_int(sv_ts), norm_int(lv_ts))
 
@@ -87,21 +86,21 @@ def main() -> int:
     sol_acct = read(SOL_DIR / "ZkAceAccountV2.sol")
     lean_acct = read(LEAN_DIR / "AccountV2.lean")
 
-    must_match(sol_acct, r"TIMELOCK_DELAY\s*=\s*2 days", "ZkAceAccountV2.sol:TIMELOCK_DELAY", errors)
+    must_match(sol_acct, r"TIMELOCK_DELAY\s*=\s*2 days\s*;", "ZkAceAccountV2.sol:TIMELOCK_DELAY", errors)
     eq("ACCOUNT.TIMELOCK_DELAY", 2 * 86400,
-       norm_int(must_match(lean_acct, r"def TIMELOCK_DELAY\s*:\s*Nat\s*:=\s*(\d+)", "AccountV2.lean", errors) or "0"))
+       norm_int(must_match(lean_acct, r"def TIMELOCK_DELAY\s*:\s*Nat\s*:=\s*(\d+)[ \t]*$", "AccountV2.lean", errors) or "0"))
 
     eq("ACCOUNT.ECDSA_SIG_LEN",
-       norm_int(must_match(sol_acct, r"_ECDSA_SIG_LEN\s*=\s*(\d+)", "ZkAceAccountV2.sol", errors) or "0"),
-       norm_int(must_match(lean_acct, r"def ECDSA_SIG_LEN\s*:\s*Nat\s*:=\s*(\d+)", "AccountV2.lean", errors) or "0"))
+       norm_int(must_match(sol_acct, r"_ECDSA_SIG_LEN\s*=\s*(\d+)\s*;", "ZkAceAccountV2.sol", errors) or "0"),
+       norm_int(must_match(lean_acct, r"def ECDSA_SIG_LEN\s*:\s*Nat\s*:=\s*(\d+)[ \t]*$", "AccountV2.lean", errors) or "0"))
 
     eq("ACCOUNT.EIP1271_MAGIC",
-       norm_hex(must_match(sol_acct, r"_EIP1271_MAGIC_VALUE\s*=\s*(0x[0-9a-fA-F]+)", "ZkAceAccountV2.sol", errors) or "0"),
-       norm_hex(must_match(lean_acct, r"def EIP1271_MAGIC\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)", "AccountV2.lean", errors) or "0"))
+       norm_hex(must_match(sol_acct, r"_EIP1271_MAGIC_VALUE\s*=\s*(0x[0-9a-fA-F]+)\s*;", "ZkAceAccountV2.sol", errors) or "0"),
+       norm_hex(must_match(lean_acct, r"def EIP1271_MAGIC\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)[ \t]*$", "AccountV2.lean", errors) or "0"))
 
     eq("ACCOUNT.SIG_VALIDATION_FAILED",
-       norm_int(must_match(sol_acct, r"_SIG_VALIDATION_FAILED\s*=\s*(\d+)", "ZkAceAccountV2.sol", errors) or "0"),
-       norm_int(must_match(lean_acct, r"def SIG_FAILED\s*:\s*Nat\s*:=\s*(\d+)", "AccountV2.lean", errors) or "0"))
+       norm_int(must_match(sol_acct, r"_SIG_VALIDATION_FAILED\s*=\s*(\d+)\s*;", "ZkAceAccountV2.sol", errors) or "0"),
+       norm_int(must_match(lean_acct, r"def SIG_FAILED\s*:\s*Nat\s*:=\s*(\d+)[ \t]*$", "AccountV2.lean", errors) or "0"))
 
     # Verify self-brick guards and authEpoch exist in Solidity
     must_match(sol_acct, r"uint64 public authEpoch;", "ZkAceAccountV2.sol:authEpoch", errors)
@@ -116,16 +115,16 @@ def main() -> int:
     lean_gold = read(LEAN_DIR / "GoldilocksStarkV2.lean")
 
     eq("GOLDILOCKS.P",
-       norm_int(must_match(sol_gold, r"uint256 internal constant P\s*=\s*(0x[0-9a-fA-F]+|\d+)", "GoldilocksField.sol", errors) or "0"),
-       norm_int(must_match(lean_gold, r"def P\s*:\s*Nat\s*:=\s*(\d+)", "GoldilocksStarkV2.lean", errors) or "0"))
+       norm_int(must_match(sol_gold, r"uint256 internal constant P\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*;", "GoldilocksField.sol", errors) or "0"),
+       norm_int(must_match(lean_gold, r"def P\s*:\s*Nat\s*:=\s*(\d+)[ \t]*$", "GoldilocksStarkV2.lean", errors) or "0"))
 
     for sol_name, lean_name in [
         ("TRACE_LENGTH", "V2_TRACE_LEN"),
         ("NUM_QUERIES", "V2_NUM_QUERIES"),
         ("MIN_UNIQUE_QUERIES", "V2_MIN_UNIQUE_QUERIES"),
     ]:
-        sv = must_match(sol_stark, rf"uint256 (?:internal|private|public) constant {sol_name}\s*=\s*(\d+)", f"StarkVerifierV2.sol:{sol_name}", errors)
-        lv = must_match(lean_gold, rf"def {lean_name}\s*:\s*Nat\s*:=\s*(\d+)", f"GoldilocksStarkV2.lean:{lean_name}", errors)
+        sv = must_match(sol_stark, rf"uint256 (?:internal|private|public) constant {sol_name}\s*=\s*(\d+)\s*;", f"StarkVerifierV2.sol:{sol_name}", errors)
+        lv = must_match(lean_gold, rf"def {lean_name}\s*:\s*Nat\s*:=\s*(\d+)[ \t]*$", f"GoldilocksStarkV2.lean:{lean_name}", errors)
         if sv and lv:
             eq(f"STARK.{sol_name}", norm_int(sv), norm_int(lv))
 
@@ -134,25 +133,64 @@ def main() -> int:
     lean_msig = read(LEAN_DIR / "PqMultisig.lean")
 
     eq("MULTISIG.MAX_SIGNERS",
-       norm_int(must_match(sol_msig, r"MAX_SIGNERS\s*=\s*(\d+)", "PqMultisigValidator.sol", errors) or "0"),
-       norm_int(must_match(lean_msig, r"def MAX_SIGNERS\s*:\s*Nat\s*:=\s*(\d+)", "PqMultisig.lean", errors) or "0"))
+       norm_int(must_match(sol_msig, r"MAX_SIGNERS\s*=\s*(\d+)\s*;", "PqMultisigValidator.sol", errors) or "0"),
+       norm_int(must_match(lean_msig, r"def MAX_SIGNERS\s*:\s*Nat\s*:=\s*(\d+)[ \t]*$", "PqMultisig.lean", errors) or "0"))
 
-    for dlabel, dval in [
-        ("DOMAIN_COMMITMENT", "ZK-ACE:PQ-MULTISIG:v1"),
-        ("DOMAIN_USEROP", "ZK-ACE:PQ-MSIG-OP:v1"),
-        ("DOMAIN_EIP1271", "ZK-ACE:PQ-MSIG-1271:v1"),
-    ]:
-        s_ok = f'"{dval}"' in sol_msig
-        l_ok = f'"{dval}"' in lean_msig
-        eq(f"MULTISIG.{dlabel}", s_ok and dval, l_ok and dval)
+    def domain(sol, lean, name, literal, prefix, count=1):
+        # Neither a missing value on BOTH sides nor a tag in a comment is a match.
+        # Scope the check to the call site, not just occurrence anywhere in the file.
+        contexts = {
+            "DOMAIN_COMMITMENT": r",\s*threshold,",
+            "DOMAIN_USEROP": r",\s*commitment,\s*messageHash\)",
+            "DOMAIN_EIP1271": r",\s*commitment,\s*digest\)",
+            "DOMAIN_SAFE_GUARD": r",\s*block\.chainid,\s*address\(this\),\s*safe,\s*pqEpoch,",
+            "DOMAIN_SAFE_POP": r",\s*block\.chainid,\s*address\(this\),\s*safe,\s*nextEpoch,",
+            "DOMAIN_SAFE_TSTORE": r"\)",
+            "DOMAIN_ACCOUNT_OP": r",\s*address\(this\),\s*guardian,\s*authEpoch,",
+            "DOMAIN_ACCOUNT_1271": r",\s*guardian,\s*authEpoch,",
+        }
+        tags = re.findall(prefix + r'\s*"([^"]+)"' + contexts[name], sol)
+        lv = must_match(lean, rf'def {name}\s*:\s*String\s*:=\s*"([^"]+)"[ \t]*$', name, errors)
+        eq(name, (tags, lv), ([literal] * count, literal))
 
+    packed = r"abi\.encodePacked\("
+    domain(sol_msig, lean_msig, "DOMAIN_COMMITMENT", "ZK-ACE:PQ-MULTISIG:v1", packed, 2)
+    domain(sol_msig, lean_msig, "DOMAIN_USEROP", "ZK-ACE:PQ-MSIG-OP:v1", packed)
+    domain(sol_msig, lean_msig, "DOMAIN_EIP1271", "ZK-ACE:PQ-MSIG-1271:v1", packed)
+
+    # ── 5. ZkAceSafeGuard.sol <-> SafeGuard.lean ──────────────────────────────
+    sol_sg = read(SOL_DIR / "ZkAceSafeGuard.sol")
+    lean_sg = read(LEAN_DIR / "SafeGuard.lean")
+
+    eq("SAFEGUARD.INTERFACE_ID",
+       0xe6d7a83a,
+       norm_hex(must_match(lean_sg, r"def SAFE_GUARD_INTERFACE_ID\s*:\s*Nat\s*:=\s*(0x[0-9a-fA-F]+)[ \t]*$", "SafeGuard.lean", errors) or "0"))
+
+    must_match(sol_sg, r"SAFE_GUARD_INTERFACE_ID\s*=\s*type\(ISafeTransactionGuard\)\.interfaceId;", "Guard interface", errors)
+    domain(sol_sg, lean_sg, "DOMAIN_SAFE_GUARD", "ZK-ACE:SAFE-GUARD:v1", packed)
+    domain(sol_sg, lean_sg, "DOMAIN_SAFE_POP", "ZK-ACE:SAFE-POP:v1", packed)
+    domain(sol_sg, lean_sg, "DOMAIN_SAFE_TSTORE", "ZK-ACE:SAFE-TSTORE:v1", r"_TRANSIENT_BASE_SLOT\s*=\s*keccak256\(")
+    domain(sol_acct, lean_sg, "DOMAIN_ACCOUNT_OP", "ZK-ACE:ACCOUNT-OP:v2", packed)
+    domain(sol_acct, lean_sg, "DOMAIN_ACCOUNT_1271", "ZK-ACE:ACCOUNT-1271:v2", packed)
+
+    # Verify Safe post-increment nonce recovery, chainId binding, self-brick guards, and checked uint64 epoch arithmetic
+    must_match(sol_sg, r"uint256 usedNonce\s*=\s*postIncrementNonce\s*-\s*1;", "ZkAceSafeGuard.sol:usedNonce", errors)
+    must_match(sol_sg, r'abi\.encodePacked\("ZK-ACE:SAFE-GUARD:v1",\s*block\.chainid,', "ZkAceSafeGuard.sol:approvalChainId", errors)
+    must_match(sol_sg, r'abi\.encodePacked\("ZK-ACE:SAFE-POP:v1",\s*block\.chainid,', "ZkAceSafeGuard.sol:popChainId", errors)
+    must_match(sol_sg, r"address\(validator\) == address\(this\)", "ZkAceSafeGuard.sol:selfValidatorGuard", errors)
+    must_match(sol_sg, r"address\(validator\) == msg\.sender", "ZkAceSafeGuard.sol:safeAsValidatorGuard", errors)
+    checks += 5
+    eq("SAFEGUARD.NO_UNCHECKED_EPOCH", "unchecked" not in sol_sg, True)
+
+    if checks != 37:
+        errors.append(f"Expected 37 checks, ran {checks}")
     if errors:
         print("FAIL: Source-to-Model Correspondence Gate detected drift:", file=sys.stderr)
         for e in errors:
             print(f"  - {e}", file=sys.stderr)
         return 1
 
-    print(f"PASS: All {checks} Solidity/Yul <-> Lean 4 source-to-model correspondence assertions matched identically.")
+    print(f"PASS: All {checks} selected source, model and structural checks passed.")
     return 0
 
 

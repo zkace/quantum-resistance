@@ -1,5 +1,5 @@
 export { ZkAceProver } from './prover.js';
-export { ZkAceBundlerClient, type BundlerConfig, type GasEstimateV07 } from './bundler.js';
+export { ZkAceBundlerClient, SubmissionUncertain, type BundlerConfig, type GasEstimateV07 } from './bundler.js';
 export { ZkAcePaymaster, type PaymasterConfig } from './paymaster.js';
 export {
   ZkAceEip1193Provider,
@@ -21,6 +21,26 @@ export {
   type PartialMultisigSignature,
 } from './multisig.js';
 export {
+  ZK_ACE_SAFE_GUARD_ADDRESS,
+  ZK_ACE_SAFE_GUARD_SALT,
+  SAFE_GUARD_INTERFACE_ID,
+  SAFE_GUARD_STORAGE_SLOT,
+  SAFE_FALLBACK_HANDLER_STORAGE_SLOT,
+  ZK_ACE_SAFE_GUARD_ABI,
+  computeSafeApprovalMessage,
+  computeSafePopMessage,
+  encodeSafeSetGuard,
+  encodeSafeGuardEnable,
+  encodeSafeGuardDisable,
+  encodeSafeGuardRevoke,
+  encodeApproveTxHash,
+  encodeApproveAndExec,
+  buildSafeGuardPopRequest,
+  buildSafeGuardApproveRequest,
+  type SafeApproveAndExecParams,
+  type OfflineSafeGuardSigningRequest,
+} from './safeguard.js';
+export {
   buildZkAceUserOp,
   buildUnsignedUserOp,
   buildEip1271Signature,
@@ -34,6 +54,7 @@ export {
   encodeExecuteBatch,
   packUint128Pair,
   packUserOperation,
+  computeUserOpHashV07,
   serializeUserOpV07,
   dummySignatureForScheme,
   computePqUserOpMessage,
@@ -41,6 +62,7 @@ export {
   buildHybridUserOpTypedData,
   buildHybridEip1271TypedData,
   serializeTypedDataForEip1193,
+  normalizeGuardianSignature,
   packHybridSignature,
 } from './encoding.js';
 export type {
@@ -48,6 +70,8 @@ export type {
   Erc7677PaymasterResult,
   ValidatorScheme,
   ZkAceWitnessV2,
+  ZkAceUserOpWitnessV2,
+  ZkAceEip1271WitnessV2,
   HybridEip712Domain,
   HybridUserOpTypedData,
   HybridEip1271TypedData,
@@ -55,3 +79,4 @@ export type {
   UserOperationV07,
   PackedUserOperationV07,
 } from './types.js';
+export { buildAccountSigningRequest, type AccountRequestInput } from './requests.js';

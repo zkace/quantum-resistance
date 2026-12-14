@@ -2,6 +2,7 @@ import ZkAceFormal.SphincsC7
 import ZkAceFormal.AccountV2
 import ZkAceFormal.GoldilocksStarkV2
 import ZkAceFormal.PqMultisig
+import ZkAceFormal.SafeGuard
 
 /-
   ZK-ACE v2 — Kernel Axiom Audit (`#print axioms`)
@@ -38,7 +39,15 @@ import ZkAceFormal.PqMultisig
 #print axioms ZkAceFormal.AccountV2.quantum_sunset_invalidates_prior_epoch
 #print axioms ZkAceFormal.AccountV2.eip1271_hybrid_requires_both
 
--- Goldilocks Field, Fp[t]/(t^2 - t + 2) Extension & STARK v2 Anti-CRT Proofs (14 theorems)
+-- Goldilocks Field, Fp[t]/(t^2 - t + 2) Extension & STARK v2 canonical encoding (21 theorems)
+#print axioms ZkAceFormal.Goldilocks.P_eq_formula
+#print axioms ZkAceFormal.Goldilocks.P_pos
+#print axioms ZkAceFormal.Goldilocks.P_lt_u64
+#print axioms ZkAceFormal.Goldilocks.gAdd_canonical
+#print axioms ZkAceFormal.Goldilocks.gMul_canonical
+#print axioms ZkAceFormal.Goldilocks.gSub_canonical
+#print axioms ZkAceFormal.Goldilocks.gAdd_comm
+#print axioms ZkAceFormal.Goldilocks.gMul_comm
 #print axioms ZkAceFormal.Goldilocks.v2_canonical_eliminates_crt
 #print axioms ZkAceFormal.Goldilocks.gSub_eq_addmod
 #print axioms ZkAceFormal.Goldilocks.gMul_no_uint256_overflow
@@ -59,3 +68,12 @@ import ZkAceFormal.PqMultisig
 #print axioms ZkAceFormal.PqMultisig.msig_exact_layout_bounds
 #print axioms ZkAceFormal.PqMultisig.msig_verify_soundness_iff
 #print axioms ZkAceFormal.PqMultisig.msig_domain_separation_disjoint
+
+-- ZkAceSafeGuard Safe v1.3/v1.4/v1.5 Post-Quantum Deadbolt Proofs (7 theorems)
+#print axioms ZkAceFormal.SafeGuard.guard_requires_pq_when_active
+#print axioms ZkAceFormal.SafeGuard.guard_unconfigured_never_bricks
+#print axioms ZkAceFormal.SafeGuard.guard_enable_requires_pop
+#print axioms ZkAceFormal.SafeGuard.guard_cross_safe_isolation
+#print axioms ZkAceFormal.SafeGuard.guard_epoch_monotonic_and_kills_stale
+#print axioms ZkAceFormal.SafeGuard.guard_nonce_offset_exact
+#print axioms ZkAceFormal.SafeGuard.guard_domain_disjoint_from_account_and_multisig

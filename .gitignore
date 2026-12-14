@@ -2,11 +2,16 @@ node_modules/
 dist/
 target/
 contracts/out/
+contracts/out-local/
 contracts/cache/
-/cache/
-**/.lake/
+contracts/cache-local/
 .vercel/
 *.wasm
+!vault-app/public/wasm/*/*_bg.wasm
+formal/lean/.lake/
+/formal/internal/
+/cache/*.abi/
+/cache/*.abi.lock
 .DS_Store
 
 # Internal docs (keep local only)

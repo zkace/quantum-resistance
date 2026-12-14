@@ -398,9 +398,10 @@ mod tests {
     use winterfell::Prover;
 
     #[test]
-    fn encode_compact_v2_proof() {
+    fn encode_compact_v2_proof_and_verify_zk_defeats_lagrange() {
         let secret = [0x42u8; 32];
         let witness = ZkAceWitness::from_secret_bytes(&secret, 42161, 0, MODE_USEROP);
+        let rev0_true = witness.rev_elements()[0];
         let tx_hash = [
             BaseElement::new(0xAAAA_BBBB_CCCC_DDDDu64),
             BaseElement::new(0x1111_2222_3333_4444u64),
@@ -437,5 +438,53 @@ mod tests {
         println!("INV_128 = {}", inv_128.as_int());
         println!("INV_4   = {}", inv_4.as_int());
 
+        // Security regression test: attempt v1's Lagrange key extraction attack on all revealed query points!
+        // Because the trace polynomial has degree 127 (96 random blinding rows) and only <= 36 points are revealed,
+        // interpolating a degree-(numQ-1) polynomial from the revealed points MUST NOT recover REV[0]!
+        let options = default_proof_options();
+        let mut coin_seed: Vec<B> = proof.context.to_elements();
+        coin_seed.append(&mut pi.to_elements());
+        let mut coin = DefaultRandomCoin::<KeccakHash>::new(&coin_seed);
+        let (trace_coms, constraint_com, fri_coms) = proof.commitments.clone().parse::<KeccakHash>(1, 1).unwrap();
+        let (trace_ood, constraint_ood) = proof.ood_frame.clone().parse::<E>(TRACE_WIDTH, 0, 7).unwrap();
+        let mut ood_elems = Vec::new();
+        ood_elems.extend_from_slice(trace_ood.current_row());
+        ood_elems.extend_from_slice(constraint_ood.current_row());
+        ood_elems.extend_from_slice(trace_ood.next_row());
+        ood_elems.extend_from_slice(constraint_ood.next_row());
+        let ood_digest = KeccakHash::hash_elements(&ood_elems);
+        coin.reseed(trace_coms[0]);
+        for _ in 0..NUM_CONSTRAINT_COEFFS { let _: E = coin.draw().unwrap(); }
+        coin.reseed(constraint_com);
+        let _: E = coin.draw().unwrap();
+        coin.reseed(ood_digest);
+        for _ in 0..NUM_DEEP_COEFFS { let _: E = coin.draw().unwrap(); }
+        for fc in &fri_coms { coin.reseed(*fc); let _: E = coin.draw().unwrap(); }
+        let mut pos = coin.draw_integers(options.num_queries(), LDE_DOMAIN_SIZE, proof.pow_nonce).unwrap();
+        pos.sort_unstable();
+        pos.dedup();
+        let (_, trace_states) = proof.trace_queries[0]
+            .clone()
+            .parse::<B, KeccakHash, MerkleTree<KeccakHash>>(LDE_DOMAIN_SIZE, pos.len(), TRACE_WIDTH)
+            .unwrap();
+
+        let xs: Vec<B> = pos.iter().map(|&p| B::GENERATOR * g_lde.exp(p as u64)).collect();
+        let ys: Vec<B> = (0..pos.len()).map(|i| trace_states.get_row(i)[0]).collect();
+        // Lagrange evaluate at x = 1 (row 0)
+        let mut recovered = B::ZERO;
+        for i in 0..xs.len() {
+            let mut num = B::ONE;
+            let mut den = B::ONE;
+            for j in 0..xs.len() {
+                if i == j { continue; }
+                num *= B::ONE - xs[j];
+                den *= xs[i] - xs[j];
+            }
+            recovered += ys[i] * num * den.inv();
+        }
+        assert_ne!(
+            recovered, rev0_true,
+            "Lagrange interpolation of revealed queries MUST NOT recover private REV[0]!"
+        );
     }
 }

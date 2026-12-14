@@ -3,6 +3,7 @@ import {
   buildHybridEip1271TypedData,
   buildHybridUserOpTypedData,
   dummySignatureForScheme,
+  checkFactory,
   ENTRYPOINT_V07,
   packHybridSignature,
 } from './encoding.js';
@@ -14,6 +15,15 @@ import type {
   ValidatorScheme,
   ZkAceWitnessV2,
 } from './types.js';
+
+function checkCustody(account: Address, witness: Omit<ZkAceWitnessV2, 'nonce'>, hybrid: boolean) {
+  if (witness.account && witness.account.toLowerCase() !== account.toLowerCase()) {
+    throw new Error('Witness account mismatch');
+  }
+  if ((BigInt(witness.guardian ?? 0) !== 0n) !== hybrid) {
+    throw new Error('Hybrid vaults require both guardian and hybridGuardianSigner.');
+  }
+}
 
 export const DEFAULT_VERIFICATION_GAS: Record<ValidatorScheme, bigint> = {
   'sphincs-c7': 250_000n,
@@ -27,6 +37,7 @@ export const DEFAULT_PRE_VERIFICATION_GAS: Record<ValidatorScheme, bigint> = {
 
 /**
  * Build a complete ERC-4337 v0.7 UserOperation authorized with ZK-ACE v2.
+ * The caller must supply the hash of these exact final fields, including gas and factory data.
  * Automatically scopes PQ authorization to `ZkAceAccountV2.pqUserOpMessage(sender, guardian, authEpoch, userOpHash)`.
  * Pass `hybridGuardianSigner` (signing standard EIP-712 `HybridUserOp` via `eth_signTypedData_v4` / `signTypedData`)
  * when authorizing a 2-of-2 Hybrid Guardian vault.
@@ -47,11 +58,13 @@ export async function buildZkAceUserOp(params: {
   maxFeePerGas?: bigint;
   maxPriorityFeePerGas?: bigint;
 }): Promise<UserOperationV07> {
+  checkFactory(params);
   const scheme: ValidatorScheme = params.witness.scheme ?? 'sphincs-c7';
   const authEpoch = params.witness.authEpoch ?? 0n;
-  const scopedWitness: ZkAceWitnessV2 = {
+  checkCustody(params.sender, params.witness, Boolean(params.hybridGuardianSigner));
+  const scopedWitness = {
     ...params.witness,
-    account: params.witness.account ?? params.sender,
+    account: params.sender,
     authEpoch,
   };
   const proofResult = await params.prover.authorizeUserOp(scopedWitness, params.userOpHash);
@@ -76,7 +89,7 @@ export async function buildZkAceUserOp(params: {
     factoryData: params.factoryData ?? null,
     callData: params.callData,
     callGasLimit: params.callGasLimit ?? 200_000n,
-    verificationGasLimit: params.verificationGasLimit ?? DEFAULT_VERIFICATION_GAS[scheme],
+    verificationGasLimit: params.verificationGasLimit ?? (DEFAULT_VERIFICATION_GAS[scheme] + (params.factory ? 2_200_000n : 0n)),
     preVerificationGas: params.preVerificationGas ?? DEFAULT_PRE_VERIFICATION_GAS[scheme],
     maxFeePerGas: params.maxFeePerGas ?? 1_000_000_000n,
     maxPriorityFeePerGas: params.maxPriorityFeePerGas ?? 100_000_000n,
@@ -96,6 +109,7 @@ export function buildUnsignedUserOp(params: {
   maxFeePerGas: bigint;
   maxPriorityFeePerGas: bigint;
 }): UserOperationV07 {
+  checkFactory(params);
   const scheme: ValidatorScheme = params.scheme ?? 'sphincs-c7';
   return {
     sender: params.sender,
@@ -104,7 +118,7 @@ export function buildUnsignedUserOp(params: {
     factoryData: params.factoryData ?? null,
     callData: params.callData,
     callGasLimit: 200_000n,
-    verificationGasLimit: DEFAULT_VERIFICATION_GAS[scheme],
+    verificationGasLimit: DEFAULT_VERIFICATION_GAS[scheme] + (params.factory ? 2_200_000n : 0n),
     preVerificationGas: DEFAULT_PRE_VERIFICATION_GAS[scheme],
     maxFeePerGas: params.maxFeePerGas,
     maxPriorityFeePerGas: params.maxPriorityFeePerGas,
@@ -126,6 +140,7 @@ export async function buildEip1271Signature(params: {
   hybridGuardianSigner?: (typedData: HybridEip1271TypedData) => Promise<Hex>;
 }): Promise<{ signature: Hex; idCom: Hex; scheme: ValidatorScheme; byteLength: number }> {
   const authEpoch = params.witness.authEpoch ?? 0n;
+  checkCustody(params.account, params.witness, Boolean(params.hybridGuardianSigner));
   const pqResult = await params.prover.signEip1271(
     { ...params.witness, account: params.account, authEpoch },
     params.hash,

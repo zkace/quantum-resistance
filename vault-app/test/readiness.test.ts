@@ -14,6 +14,7 @@ import {
   computePqUserOpMessage,
   CREATE2_DEPLOYER,
   ENTRY_POINT_V07,
+  SENDER_CREATOR_V07,
   EXPECTED_CODE_HASHES,
   parseBatchCallsJson,
   V2_CONTRACTS,
@@ -33,7 +34,7 @@ const repoRoot = path.resolve(__dirname, '../..');
 
 function readArtifact(name: string) {
   return JSON.parse(
-    fs.readFileSync(path.join(repoRoot, `contracts/out/${name}.sol/${name}.json`), 'utf8'),
+    fs.readFileSync(path.resolve(repoRoot, process.env.FOUNDRY_OUT || "contracts/out", `${name}.sol/${name}.json`), 'utf8'),
   );
 }
 
@@ -412,16 +413,37 @@ describe('ZK-ACE v2 Fail-Closed On-Chain Readiness Policy', () => {
       reasons: ['StarkVerifierV2 is not deployed on this chain.'],
     };
 
-    const sphincsPolicy = getVaultAccessPolicy(partialReport, 'sphincs-c7', 'Arbitrum One');
+    // Default pre-audit release gate MUST keep public mainnets fail-closed EVEN when bytecode matches!
+    const preAuditPublicPolicy = getVaultAccessPolicy(partialReport, 'sphincs-c7', 'Arbitrum One');
+    expectStrictlyFailedClosed(preAuditPublicPolicy);
+    expect(preAuditPublicPolicy.modeLabel).toContain('Pre-Audit Gate');
+
+    // Local developer fork RPC unlocks verified scheme without activating public mainnets
+    const localForkPolicy = getVaultAccessPolicy(partialReport, 'sphincs-c7', 'Arbitrum One', {
+      isLocalRpc: true,
+    });
+    expect(localForkPolicy.depositsEnabled).toBe(true);
+    expectStrictlyFailedClosed(
+      getVaultAccessPolicy(partialReport, 'stark-v2', 'Arbitrum One', { isLocalRpc: true }),
+    );
+
+    // Once external audit release gate is explicitly enabled, verified schemes unlock while unverified schemes stay closed
+    const sphincsPolicy = getVaultAccessPolicy(partialReport, 'sphincs-c7', 'Arbitrum One', {
+      releaseEnabled: true,
+    });
     expect(sphincsPolicy.depositsEnabled).toBe(true);
     expect(sphincsPolicy.canDisplayDepositAddress).toBe(true);
     expect(sphincsPolicy.canRenderQr).toBe(true);
     expect(sphincsPolicy.canSend).toBe(true);
 
     // STARK v2 and PqMultisig MUST still fail closed completely!
-    const starkPolicy = getVaultAccessPolicy(partialReport, 'stark-v2', 'Arbitrum One');
+    const starkPolicy = getVaultAccessPolicy(partialReport, 'stark-v2', 'Arbitrum One', {
+      releaseEnabled: true,
+    });
     expectStrictlyFailedClosed(starkPolicy);
-    const msPolicy = getVaultAccessPolicy(partialReport, 'pq-multisig', 'Arbitrum One');
+    const msPolicy = getVaultAccessPolicy(partialReport, 'pq-multisig', 'Arbitrum One', {
+      releaseEnabled: true,
+    });
     expectStrictlyFailedClosed(msPolicy);
   });
 });
@@ -466,4 +488,24 @@ describe('Static HTML Initial Fail-Closed & Preview Copy Guardrails', () => {
     expect(html).not.toContain('Launch Vault');
     expect(html).not.toContain('Open Vault App');
   });
+});
+
+it('requires the actual SenderCreator even when EntryPoint and all v2 components match', async () => {
+  const fixture = (file: string) => fs.readFileSync(path.join(repoRoot, 'vault-app/scripts/fixtures', file + '-runtime.hex'), 'utf8').trim() as Hex;
+  const codes = {
+    [ENTRY_POINT_V07.toLowerCase()]: fixture('entrypoint-v07'),
+    [CREATE2_DEPLOYER.toLowerCase()]: fixture('create2-deployer'),
+    [V2_CONTRACTS.factoryV2.toLowerCase()]: FACTORY_RUNTIME,
+    [V2_CONTRACTS.sphincsC7Validator.toLowerCase()]: SPHINCS_RUNTIME,
+    [V2_CONTRACTS.starkVerifierV2.toLowerCase()]: STARK_RUNTIME,
+    [V2_CONTRACTS.pqMultisigValidator.toLowerCase()]: MULTISIG_RUNTIME,
+  };
+  for (const code of [undefined, '0x1234', fixture('sender-creator-v07')]) {
+    const client = makeMockClient({ codes: { ...codes, [SENDER_CREATOR_V07.toLowerCase()]: code } });
+    const report = await verifyChainReadiness(client, 42161);
+    const ok = code === fixture('sender-creator-v07');
+    expect(Object.values(report.schemeVerified)).toEqual([ok,ok,ok]);
+    expectStrictlyFailedClosed(getVaultAccessPolicy(report, 'sphincs-c7', 'Arbitrum One'));
+    expect(getVaultAccessPolicy(report, 'sphincs-c7', 'Arbitrum One', { isLocalRpc: true }).canSend).toBe(ok);
+  }
 });

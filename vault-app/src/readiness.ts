@@ -2,7 +2,7 @@
 // ZK-ACE v2 — Strict Fail-Closed On-Chain Deployment Readiness
 // ============================================================
 //
-// Verifies EntryPoint v0.7, universal CREATE2 deployer, ZkAceAccountFactoryV2
+// Verifies EntryPoint v0.7, its SenderCreator, universal CREATE2 deployer, ZkAceAccountFactoryV2
 // (exact runtime bytecode hash + immutable constructor wiring), SphincsC7Validator,
 // and StarkVerifierV2 by read-only RPC per chain.
 //
@@ -15,6 +15,7 @@ import { getAddress, keccak256, type Address, type Hex } from 'viem';
 import {
   CREATE2_DEPLOYER,
   ENTRY_POINT_V07,
+  SENDER_CREATOR_V07,
   EXPECTED_CODE_HASHES,
   FACTORY_V2_ABI,
   V2_CONTRACTS,
@@ -37,6 +38,7 @@ export interface ChainReadinessReport {
   chainIdObserved: number | null;
   chainIdMatched: boolean;
   entryPoint: ContractCheckResult;
+  senderCreator: ContractCheckResult;
   create2Deployer: ContractCheckResult;
   factoryV2: ContractCheckResult;
   factoryImmutablesVerified: boolean;
@@ -85,6 +87,7 @@ export function createCheckingReadiness(chainIdExpected: number): ChainReadiness
     chainIdExpected,
     chainIdObserved: null,
     chainIdMatched: false,
+    senderCreator: emptyCheck(SENDER_CREATOR_V07, EXPECTED_CODE_HASHES.senderCreatorV07),
     entryPoint: emptyCheck(ENTRY_POINT_V07, EXPECTED_CODE_HASHES.entryPointV07),
     create2Deployer: emptyCheck(CREATE2_DEPLOYER, EXPECTED_CODE_HASHES.create2Deployer),
     factoryV2: emptyCheck(V2_CONTRACTS.factoryV2, EXPECTED_CODE_HASHES.factoryV2),
@@ -130,10 +133,14 @@ export async function verifyChainReadiness(
     report.chainIdMatched = chainIdObserved === chainIdExpected;
     if (!report.chainIdMatched) {
       reasons.push(`RPC chainId mismatch: expected ${chainIdExpected}, observed ${chainIdObserved}.`);
+      report.status = 'preview-only';
+      report.reasons = reasons;
+      return report;
     }
 
-    const [epCode, c2Code, facCode, sphincsCode, starkCode, multisigCode] = await Promise.all([
+    const [epCode, scCode, c2Code, facCode, sphincsCode, starkCode, multisigCode] = await Promise.all([
       client.getCode({ address: ENTRY_POINT_V07 }),
+      client.getCode({ address: SENDER_CREATOR_V07 }),
       client.getCode({ address: CREATE2_DEPLOYER }),
       client.getCode({ address: V2_CONTRACTS.factoryV2 }),
       client.getCode({ address: V2_CONTRACTS.sphincsC7Validator }),
@@ -141,6 +148,7 @@ export async function verifyChainReadiness(
       client.getCode({ address: V2_CONTRACTS.pqMultisigValidator }),
     ]);
 
+    report.senderCreator = checkBytecode(SENDER_CREATOR_V07, EXPECTED_CODE_HASHES.senderCreatorV07, scCode);
     report.entryPoint = checkBytecode(ENTRY_POINT_V07, EXPECTED_CODE_HASHES.entryPointV07, epCode);
     report.create2Deployer = checkBytecode(CREATE2_DEPLOYER, EXPECTED_CODE_HASHES.create2Deployer, c2Code);
     report.factoryV2 = checkBytecode(V2_CONTRACTS.factoryV2, EXPECTED_CODE_HASHES.factoryV2, facCode);
@@ -168,6 +176,9 @@ export async function verifyChainReadiness(
       );
     }
 
+    if (!report.senderCreator.bytecodeMatched) {
+      reasons.push(report.senderCreator.hasCode ? 'SenderCreator runtime mismatch.' : 'EntryPoint SenderCreator is missing.');
+    }
     if (!report.create2Deployer.bytecodeMatched) {
       reasons.push(
         report.create2Deployer.hasCode
@@ -237,6 +248,7 @@ export async function verifyChainReadiness(
     const coreReady =
       report.chainIdMatched &&
       report.entryPoint.bytecodeMatched &&
+      report.senderCreator.bytecodeMatched &&
       report.create2Deployer.bytecodeMatched &&
       report.factoryV2.bytecodeMatched &&
       report.factoryImmutablesVerified;
@@ -263,21 +275,42 @@ export async function verifyChainReadiness(
     report.status = 'preview-only';
     report.rpcError = msg;
     report.schemeVerified = { 'sphincs-c7': false, 'stark-v2': false, 'pq-multisig': false };
-    report.reasons = [`Read-only RPC verification failed (${msg}). Failing closed.`];
+    report.reasons = ['Read-only verification failed. Retry or check the RPC settings.'];
     return report;
   }
+}
+
+/**
+ * Explicit pre-audit release gate — independent of on-chain bytecode matching.
+ * Because Nick's CREATE2 deployer is permissionless, any third party could deploy
+ * matching v2 bytecode on a public mainnet prior to external audit sign-off.
+ * Public mainnets therefore stay fail-closed unless built with
+ * `VITE_ALLOW_LIVE_DEPOSITS=true` after independent audit sign-off (loopback
+ * developer simulations remain testable with local services).
+ */
+export const PUBLIC_LIVE_RELEASE_ENABLED: boolean =
+  typeof import.meta !== 'undefined' &&
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ALLOW_LIVE_DEPOSITS === 'true';
+
+export interface PolicyOptions {
+  /** Override build-time release gate (defaults to `PUBLIC_LIVE_RELEASE_ENABLED`). */
+  releaseEnabled?: boolean;
+  /** True only after confirming a development client and loopback endpoints (`127.0.0.1` / `localhost`). */
+  isLocalRpc?: boolean;
 }
 
 /**
  * Computes strict fail-closed UI permissions for the selected chain and validator scheme.
  * NEVER allows displaying a deposit address, rendering a QR code, or executing UserOps
  * unless exact runtime bytecode verification succeeded for the factory, EntryPoint v0.7,
- * universal CREATE2 deployer, and the active validator.
+ * universal CREATE2 deployer, and the active validator — AND either the explicit post-audit
+ * release gate is enabled or the user is connected to a local loopback fork RPC.
  */
 export function getVaultAccessPolicy(
   readiness: ChainReadinessReport,
   scheme: Scheme,
   chainName: string,
+  options: PolicyOptions = {},
 ): VaultAccessPolicy {
   if (readiness.status === 'checking') {
     return {
@@ -309,6 +342,20 @@ export function getVaultAccessPolicy(
     };
   }
 
+  const releaseEnabled = options.releaseEnabled ?? PUBLIC_LIVE_RELEASE_ENABLED;
+  if (!releaseEnabled && !options.isLocalRpc) {
+    return {
+      depositsEnabled: false,
+      canDisplayDepositAddress: false,
+      canRenderQr: false,
+      canReceive: false,
+      canSend: false,
+      canExecuteSecurityTx: false,
+      modeLabel: 'Preview Only — Pre-Audit Gate Active',
+      blockReason: `Pre-audit safety lock active on ${chainName}: matching bytecode was observed, but public mainnet deposits stay disabled until independent external audit sign-off and release activation. Do NOT send real funds.`,
+    };
+  }
+
   return {
     depositsEnabled: true,
     canDisplayDepositAddress: true,
@@ -316,7 +363,7 @@ export function getVaultAccessPolicy(
     canReceive: true,
     canSend: true,
     canExecuteSecurityTx: true,
-    modeLabel: 'Bytecode Verified',
+    modeLabel: options.isLocalRpc && !releaseEnabled ? 'Local Simulation (Preview)' : 'Bytecode Verified',
     blockReason: '',
   };
 }

@@ -1,0 +1,10 @@
+{
+  "name": "ZK-ACE v2 Quantum X-Ray Scanner (Preview)",
+  "description": "100% read-only post-quantum exposure inspector and Safe Guard Transaction Builder preview (Pre-Audit — zero keys, zero auto-broadcast).",
+  "iconPath": "favicon.svg",
+  "start_url": "/scanner.html",
+  "providedBy": {
+    "name": "ZK-ACE",
+    "url": "https://zkace.io"
+  }
+}

@@ -25,6 +25,20 @@ import {
 import { ZkAcePaymaster } from '../src/paymaster.js';
 import { registerZkAceEip6963Provider, ZkAceEip1193Provider } from '../src/provider.js';
 import { ZkAceProver } from '../src/prover.js';
+import {
+  buildSafeGuardApproveRequest,
+  buildSafeGuardPopRequest,
+  computeSafeApprovalMessage,
+  computeSafePopMessage,
+  encodeApproveAndExec,
+  encodeApproveTxHash,
+  encodeSafeGuardDisable,
+  encodeSafeGuardEnable,
+  encodeSafeGuardRevoke,
+  encodeSafeSetGuard,
+  SAFE_GUARD_INTERFACE_ID,
+  ZK_ACE_SAFE_GUARD_ADDRESS,
+} from '../src/safeguard.js';
 import { buildEip1271Signature, buildUnsignedUserOp, buildZkAceUserOp } from '../src/userop.js';
 
 describe('ZK-ACE v2 encoding & ERC-4337 v0.7 serialization', () => {
@@ -115,6 +129,7 @@ describe('ZkAceProver v2', () => {
       {
         secret: ('0x' + '42'.repeat(32)) as `0x${string}`,
         chainId: 8453n,
+        account: '0x1111111111111111111111111111111111111111',
         nonce: bigNonce,
         scheme: 'stark-v2',
       },
@@ -126,6 +141,9 @@ describe('ZkAceProver v2', () => {
     const payload = JSON.parse(generate.mock.calls[0][0]);
     expect(payload.chain_id).toBe('8453');
     expect(payload.nonce).toBe('9007199254740999');
+    expect(payload.user_op_hash).toBe(computePqUserOpMessage(
+      '0x1111111111111111111111111111111111111111', ZERO_ADDRESS, 0n, ('0x' + 'ee'.repeat(32)) as `0x${string}`,
+    ));
   });
 
   it('rejects truncated 8-byte secrets on STARK v2', async () => {
@@ -135,6 +153,7 @@ describe('ZkAceProver v2', () => {
     await expect(
       prover.authorizeUserOp(
         {
+          account: '0x1111111111111111111111111111111111111111',
           secret: '0x1111111111111111',
           chainId: 42161n,
           nonce: 0n,
@@ -148,7 +167,7 @@ describe('ZkAceProver v2', () => {
   it('packs 2-of-2 Hybrid SPHINCS- C7 + EIP-712 65B ECDSA cosignatures (3,769 bytes)', async () => {
     const commitment = ('0x' + 'aa'.repeat(32)) as `0x${string}`;
     const pqSig = ('0x' + 'bb'.repeat(3704)) as `0x${string}`;
-    const ecSig = ('0x' + 'cc'.repeat(65)) as `0x${string}`;
+    const ecSig = ('0x' + '33'.repeat(64) + '1b') as `0x${string}`;
     const signSpy = vi.fn(() => pqSig);
     const prover = new ZkAceProver();
     await prover.initSphincs({
@@ -215,6 +234,10 @@ describe('ZkAceProver v2', () => {
     expect(computePqEip1271Message(guardian, 2n, userOpHash)).not.toBe(
       computePqEip1271Message(ZERO_ADDRESS, 3n, userOpHash),
     );
+    const prefix = ('0x' + '33'.repeat(64)) as `0x${string}`;
+    expect(packHybridSignature(pqSig, (prefix + '00') as `0x${string}`)).toBe(pqSig + prefix.slice(2) + '1b');
+    expect(packHybridSignature(pqSig, (prefix + '01') as `0x${string}`)).toBe(pqSig + prefix.slice(2) + '1c');
+    expect(() => packHybridSignature(pqSig, (prefix + 'cc') as `0x${string}`)).toThrow('recovery byte');
     expect(() => packHybridSignature(pqSig, '0x1234')).toThrow('strictly 65 bytes');
   });
 
@@ -237,7 +260,7 @@ describe('ZkAceProver v2', () => {
     const commitment = ('0x' + 'aa'.repeat(32)) as `0x${string}`;
     const pqSig = ('0x' + 'bb'.repeat(3704)) as `0x${string}`;
     const starkSig = ('0x' + 'dd'.repeat(24392)) as `0x${string}`;
-    const ecSig = ('0x' + 'cc'.repeat(65)) as `0x${string}`;
+    const ecSig = ('0x' + '33'.repeat(64) + '1b') as `0x${string}`;
     const destroy = vi.fn();
     const sign1271Sphincs = vi.fn(() => pqSig);
     const sign1271Stark = vi.fn(() => starkSig);
@@ -472,7 +495,7 @@ describe('ZkAceEip1193Provider (EIP-1193 + EIP-5792 wallet_sendCalls + EIP-6963)
         expect(op.signature).toBe(fakePqSig);
         return fakeOpHash;
       }),
-      waitForReceipt: vi.fn(async () => ({ success: true, receipt: { transactionHash: '0x99' } })),
+      getUserOperationReceipt: vi.fn(async () => ({ success: true, receipt: { transactionHash: '0x' + '99'.repeat(32) } })),
     } as unknown as ZkAceBundlerClient;
 
     const signEip1271 = vi.fn(async ({ hash, authEpoch }) => {
@@ -532,5 +555,98 @@ describe('ZkAceEip1193Provider (EIP-1193 + EIP-5792 wallet_sendCalls + EIP-6963)
     target.dispatchEvent(new Event('eip6963:requestProvider'));
     expect(announced).toHaveLength(2);
     unsub();
+  });
+});
+
+describe('ZkAceSafeGuard SDK Helpers (Safe v1.3/v1.4/v1.5 PQ Deadbolt)', () => {
+  it('computes domain-separated digests, encodes guard calldata, and builds air-gapped CLI requests', () => {
+    const safe = '0x4444444444444444444444444444444444444444' as const;
+    const validator = '0x5509c61adFE7Fe3af7086a8cc3f62189650E1f09' as const;
+    const idCom = ('0x' + '11'.repeat(32)) as `0x${string}`;
+    const txHash = ('0x' + '22'.repeat(32)) as `0x${string}`;
+    const pqSig = ('0x' + 'ab'.repeat(3704)) as `0x${string}`;
+
+    expect(SAFE_GUARD_INTERFACE_ID).toBe('0xe6d7a83a');
+    expect(ZK_ACE_SAFE_GUARD_ADDRESS).toBe('0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D');
+
+    const msgArb = computeSafeApprovalMessage({
+      chainId: 42161n,
+      guard: ZK_ACE_SAFE_GUARD_ADDRESS,
+      safe,
+      pqEpoch: 1n,
+      safeTxHash: txHash,
+    });
+    const msgBase = computeSafeApprovalMessage({
+      chainId: 8453n,
+      guard: ZK_ACE_SAFE_GUARD_ADDRESS,
+      safe,
+      pqEpoch: 1n,
+      safeTxHash: txHash,
+    });
+    const msgEp2 = computeSafeApprovalMessage({
+      chainId: 42161n,
+      guard: ZK_ACE_SAFE_GUARD_ADDRESS,
+      safe,
+      pqEpoch: 2n,
+      safeTxHash: txHash,
+    });
+    const popMsg = computeSafePopMessage({
+      chainId: 42161n,
+      guard: ZK_ACE_SAFE_GUARD_ADDRESS,
+      safe,
+      nextEpoch: 1n,
+      validator,
+      idCom,
+    });
+    // Cross-chain, cross-epoch, and PoP vs approval domain separation
+    expect(msgArb).toBe('0xb4f631493863c1017e127c257d2797d906ec79c2854a5d7f742b7059ef11cee7');
+    expect(popMsg).toBe('0xbe0963cbdd5488de6406ed5277beb35537f914518a6b6b84b558f282d92de8b7');
+    expect(msgArb).not.toBe(msgBase);
+    expect(msgArb).not.toBe(msgEp2);
+    expect(msgArb).not.toBe(popMsg);
+
+    // Selectors match Solidity ABI
+    expect(encodeSafeSetGuard(ZK_ACE_SAFE_GUARD_ADDRESS).slice(0, 10)).toBe('0xe19a9dd9');
+    expect(encodeSafeGuardEnable(validator, idCom, pqSig).startsWith('0x')).toBe(true);
+    expect(encodeSafeGuardDisable().length).toBe(10);
+    expect(encodeSafeGuardRevoke().length).toBe(10);
+    expect(encodeApproveTxHash(safe, txHash, pqSig).startsWith('0x')).toBe(true);
+    expect(
+      encodeApproveAndExec({
+        safe,
+        to: safe,
+        value: 0n,
+        data: '0x',
+        operation: 0,
+        safeTxGas: 0n,
+        baseGas: 0n,
+        gasPrice: 0n,
+        gasToken: ZERO_ADDRESS,
+        refundReceiver: ZERO_ADDRESS,
+        safeSignatures: ('0x' + 'cc'.repeat(65)) as `0x${string}`,
+        pqSig,
+      }).startsWith('0x'),
+    ).toBe(true);
+
+    const popReq = buildSafeGuardPopRequest({
+      chainId: 42161,
+      safe,
+      validator,
+      nextEpoch: 1,
+      idCom,
+      summary: 'Enable PQ guard',
+    });
+    expect(popReq.schema).toBe('zkace-signing-request/2');
+    expect(popReq.kind).toBe('safeguard-pop');
+    expect(popReq.guardAddress).toBe(ZK_ACE_SAFE_GUARD_ADDRESS);
+
+    const appReq = buildSafeGuardApproveRequest({
+      chainId: 42161,
+      safe,
+      pqEpoch: 1,
+      safeTxHash: txHash,
+    });
+    expect(appReq.kind).toBe('safeguard-approve');
+    expect(appReq.digest).toBe(txHash);
   });
 });

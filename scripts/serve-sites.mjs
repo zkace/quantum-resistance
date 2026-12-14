@@ -90,10 +90,10 @@ function createStaticServer({ name, rootDir, spaFallback, extraHeaders = {} }) {
 
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    const isHashedAsset = pathname.startsWith('/assets/') || ext === '.wasm';
+    const isHashedAsset = pathname.startsWith('/assets/');
     const cacheControl = isHashedAsset
       ? 'public, max-age=31536000, immutable'
-      : 'public, max-age=60, must-revalidate';
+      : pathname.startsWith('/wasm/') ? 'no-cache' : 'public, max-age=60, must-revalidate';
 
     const headers = {
       'Content-Type': contentType,

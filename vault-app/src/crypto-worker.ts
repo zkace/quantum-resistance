@@ -2,9 +2,8 @@
 // ============================================================
 // ZK-ACE v2 Web Worker — Off-Main-Thread Post-Quantum Crypto
 // ============================================================
-// Keeps ALL secret material (PBKDF2 derived seeds, SPHINCS- C7
-// sk_seed, STARK v2 256-bit secret) isolated off the UI thread.
-// Zeroizes all secrets immediately on logout/destroy.
+// Derive seeds and run the WASM signer off the UI thread. Lock destroys
+// the session and clears selected buffers. The browser can retain copies.
 
 import { pbkdf2Async } from '@noble/hashes/pbkdf2';
 import { sha512 } from '@noble/hashes/sha512';
@@ -29,7 +28,7 @@ async function loadSphincs() {
   const jsUrl = new URL('/wasm/sphincs/zk_ace_sphincs_wasm.js', self.location.origin).href;
   const wasmUrl = new URL('/wasm/sphincs/zk_ace_sphincs_wasm_bg.wasm', self.location.origin).href;
   const mod = await import(/* @vite-ignore */ jsUrl);
-  await mod.default(wasmUrl);
+  await mod.default({ module_or_path: wasmUrl });
   sphincsMod = mod;
   return mod;
 }
@@ -39,7 +38,7 @@ async function loadStark() {
   const jsUrl = new URL('/wasm/stark/zk_ace_stark_wasm.js', self.location.origin).href;
   const wasmUrl = new URL('/wasm/stark/zk_ace_stark_wasm_bg.wasm', self.location.origin).href;
   const mod = await import(/* @vite-ignore */ jsUrl);
-  await mod.default(wasmUrl);
+  await mod.default({ module_or_path: wasmUrl });
   starkMod = mod;
   return mod;
 }
@@ -50,6 +49,15 @@ function bytesToHex(bytes: Uint8Array): string {
     out += bytes[i].toString(16).padStart(2, '0');
   }
   return out;
+}
+
+// wasm-bindgen converts i64 arguments modulo 2^64. Never truncate the
+// account's uint256 nonce at the supported client boundary.
+function counter(value: string): bigint {
+  if (typeof value !== 'string' || !/^[0-9]+$/.test(value) || BigInt(value) >= 1n << 64n) {
+    throw new Error('This client requires a decimal uint64 chain ID and nonce.');
+  }
+  return BigInt(value);
 }
 
 function destroySession() {
@@ -72,12 +80,15 @@ function destroySession() {
 async function deriveSeedsFromMnemonic(mnemonic: string) {
   const enc = new TextEncoder();
   const pw = enc.encode(mnemonic.normalize('NFKD'));
-  const [sphincsSeed, starkSeed] = await Promise.all([
-    pbkdf2Async(sha512, pw, enc.encode(SPHINCS_SALT), { c: KDF_ITERATIONS, dkLen: 64 }),
-    pbkdf2Async(sha512, pw, enc.encode(STARK_SALT), { c: KDF_ITERATIONS, dkLen: 32 }),
-  ]);
-  pw.fill(0);
-  return { sphincsSeed, starkSeed };
+  try {
+    const [sphincsSeed, starkSeed] = await Promise.all([
+      pbkdf2Async(sha512, pw, enc.encode(SPHINCS_SALT), { c: KDF_ITERATIONS, dkLen: 64 }),
+      pbkdf2Async(sha512, pw, enc.encode(STARK_SALT), { c: KDF_ITERATIONS, dkLen: 32 }),
+    ]);
+    return { sphincsSeed, starkSeed };
+  } finally {
+    pw.fill(0);
+  }
 }
 
 self.onmessage = async (ev: MessageEvent) => {
@@ -93,14 +104,17 @@ self.onmessage = async (ev: MessageEvent) => {
     if (type === 'unlock') {
       destroySession();
       const { mnemonic, scheme } = payload as { mnemonic: string; scheme: Scheme };
+      if (scheme !== 'sphincs-c7' && scheme !== 'stark-v2') throw new Error('Phrase derivation requires a single-signer scheme.');
       const { sphincsSeed, starkSeed } = await deriveSeedsFromMnemonic(mnemonic);
 
-      const sMod = await loadSphincs();
-      activeSphincsSession = new sMod.SphincsSession(sphincsSeed);
-      sphincsSeed.fill(0);
-      activeSphincsCom = activeSphincsSession.commitment() as string;
-
       activeStarkSecret = starkSeed;
+      try {
+        const sMod = await loadSphincs();
+        activeSphincsSession = new sMod.SphincsSession(sphincsSeed);
+        activeSphincsCom = activeSphincsSession.commitment() as string;
+      } finally {
+        sphincsSeed.fill(0);
+      }
       if (scheme === 'stark-v2') {
         const zMod = await loadStark();
         activeStarkCom = zMod.compute_stark_v2_commitment(bytesToHex(activeStarkSecret)) as string;
@@ -131,6 +145,7 @@ self.onmessage = async (ev: MessageEvent) => {
 
     if (type === 'deriveNewCommitment') {
       const { mnemonic, scheme } = payload as { mnemonic: string; scheme: Scheme };
+      if (scheme !== 'sphincs-c7' && scheme !== 'stark-v2') throw new Error('Phrase derivation requires a single-signer scheme.');
       const { sphincsSeed, starkSeed } = await deriveSeedsFromMnemonic(mnemonic);
       try {
         let commitment: string;
@@ -161,8 +176,8 @@ self.onmessage = async (ev: MessageEvent) => {
       if (scheme === 'sphincs-c7') {
         if (!activeSphincsSession) throw new Error('Vault session is locked');
         const sig = activeSphincsSession.sign_user_op(
-          BigInt(chainId),
-          BigInt(zkNonce),
+          counter(chainId),
+          counter(zkNonce),
           userOpHash,
         ) as string;
         const ms = Math.round(performance.now() - t0);
@@ -217,7 +232,7 @@ self.onmessage = async (ev: MessageEvent) => {
       if (scheme === 'sphincs-c7') {
         if (!activeSphincsSession) throw new Error('Vault session is locked');
         const sig = activeSphincsSession.sign_eip1271(
-          BigInt(chainId),
+          counter(chainId),
           account,
           scopedDigest,
         ) as string;
@@ -238,7 +253,7 @@ self.onmessage = async (ev: MessageEvent) => {
       const zMod = await loadStark();
       const sig = zMod.generate_stark_v2_eip1271_proof(
         bytesToHex(activeStarkSecret),
-        BigInt(chainId),
+        counter(chainId),
         account,
         scopedDigest,
       ) as string;
@@ -265,7 +280,7 @@ self.onmessage = async (ev: MessageEvent) => {
       };
       const sMod = await loadSphincs();
       const valid = Boolean(
-        sMod.verify_sphincs_user_op(commitment, BigInt(chainId), BigInt(zkNonce), userOpHash, signature),
+        sMod.verify_sphincs_user_op(commitment, counter(chainId), counter(zkNonce), userOpHash, signature),
       );
       self.postMessage({ id, ok: true, result: { valid } });
       return;
@@ -279,6 +294,7 @@ self.onmessage = async (ev: MessageEvent) => {
 
     throw new Error(`Unknown worker message: ${type}`);
   } catch (err) {
+    if (type === 'unlock') destroySession();
     self.postMessage({
       id,
       ok: false,

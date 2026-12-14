@@ -7,10 +7,12 @@ use crate::wots;
 /// Cached Merkle tree for the top subtree (layer = 1, tree = 0).
 /// Stores all 2^(SUBTREE_H+1) - 1 = 8,191 nodes (~262 KB) so top-layer
 /// auth paths are O(1) instant on every signature!
+#[cfg(feature = "std")]
 pub struct CachedSubtree {
     levels: Vec<Vec<U256>>,
 }
 
+#[cfg(feature = "std")]
 impl CachedSubtree {
     pub fn build(seed: U256, sk_seed: U256, layer: u32, tree: u64) -> Self {
         let mut leaves = Vec::with_capacity(SUBTREE_LEAVES);

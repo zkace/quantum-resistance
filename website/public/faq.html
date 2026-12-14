@@ -33,85 +33,98 @@ ul{margin:8px 0 16px;padding-left:22px}
 li{margin:5px 0;color:var(--text2)}
 blockquote{border-left:3px solid var(--amber);padding:10px 16px;margin:14px 0 22px;background:var(--surface);border-radius:0 8px 8px 0;color:var(--text2)}
 @media(max-width:600px){body{padding:20px 16px 60px}h1{font-size:1.65rem}h2{font-size:1.3rem}table{font-size:0.76rem}th,td{padding:6px 8px}}
+.topnav,.topnav>div{display:flex;flex-wrap:wrap;gap:.75rem;min-width:0}
+body{overflow-wrap:anywhere}
+table,pre{overflow-wrap:normal}
+:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
 </style>
 </head>
 <body>
-<div class="topnav">
+<div class="topnav" role="navigation" aria-label="Site">
   <a href="/">&larr; Back to ZK-ACE v2</a>
-  <div><a href="/verification.html" style="margin-right:16px">Formal Proofs</a><a href="/md.html" style="margin-right:16px">Complete Guide</a><a href="https://vault.zkace.io">Vault Preview &nearr;</a></div>
+  <div><a href="/scanner.html" style="margin-right:16px">Quantum X-Ray</a><a href="/verification.html" style="margin-right:16px">Formal Proofs</a><a href="/md.html" style="margin-right:16px">Complete Guide</a><a href="https://vault.zkace.io">Vault Preview &nearr;</a></div>
 </div>
 
 <h1>ZK-ACE v2: Frequently Asked Questions</h1>
 <blockquote>
-  <strong>Current Status (Preview Only · Mainnet Deploy Pending · Pre-Audit · Formally Verified):</strong> ZK-ACE v2 replaces the deprecated v1 STARK prototype with a modular ERC-4337 v0.7 smart account backed by <a href="/verification.html"><strong>42 Lean 4 theorems</strong> (0 <code>sorry</code>, 0 custom axioms), a <strong>25-check Source Sync Gate</strong>, and <strong>20 Halmos Z3 Cancun bytecode proofs</strong></a>. It defaults to stateless <strong>SPHINCS⁻ C7</strong> (ERC-7913, NIST PQ Category 1, <strong>~106k gas</strong> verify, <strong>258,913 gas</strong> measured on local Arbitrum fork EntryPoint v0.7 <code>handleOps</code>, 3,704 B), supports <strong>M-of-N Post-Quantum Multisig &amp; Social Recovery</strong> (<code>PqMultisigValidator</code>), <strong>zero-network air-gapped offline signing</strong> (<code>zk-ace-signer</code> + Watch-Only Vault Mode), optional <strong>2-of-2 EIP-712 Hybrid Hardware Guardian</strong> (+ 48-hour Quantum Sunset &amp; <code>authEpoch</code> replay immunity), ERC-7677 paymasters, EIP-1271 signing, EIP-1193/6963/5792 dApp provider, and arbitrary <code>execute()</code>/<code>executeBatch()</code> contract calls, plus an optional repaired <strong>True-ZK STARK v2</strong> module (3.93M gas, ~24.4 KB). <strong>All four mainnet networks (Arbitrum One, Base, OP Mainnet, Ethereum) are currently Preview Only</strong> because v2 contracts have not yet been deployed to mainnet — the vault app verifies contract bytecode by read-only RPC and fails closed. <strong>Do not send real funds.</strong> ZK-ACE v2 remains <strong>pre-audit</strong> software.
+  <strong>Preview only · Pre-audit.</strong> The Guard and smart account are separate tools. The read-only scanner is informational. The vault checks the selected chain and required contract code before enabling operations. <strong>Do not send real funds on any network.</strong>
 </blockquote>
 
 <h2>1. Threat Model: What ZK-ACE Protects (and Doesn't)</h2>
 
 <h3>What does ZK-ACE v2 protect against?</h3>
-<p>ZK-ACE replaces ECDSA wallet authorization with <strong>pure hash-based post-quantum cryptography</strong>. A standard Ethereum wallet exposes its secp256k1 public key on-chain on its first outgoing transaction; a cryptographically relevant quantum computer running Shor's algorithm can recover that private key in polynomial time. A ZK-ACE v2 vault stores only a 32-byte hash commitment (<code>idCom</code>) on-chain and authorizes ERC-4337 UserOperations using either <strong>SPHINCS⁻ C7</strong> (Keccak-256 WOTS+C/FORS+C, <code>n = 16</code> — <strong>NIST Post-Quantum Category 1</strong>: 128-bit classical / 64-bit Grover query depth matching FIPS 205 SLH-DSA-128 &amp; AES-128, recommended up to ~2<sup>15</sup> signatures before rotation) or <strong>True-ZK STARK v2</strong> (128-row blinded Poseidon2 + Keccak-256 with a 256-bit secret). Neither uses elliptic curves or pairings.</p>
+<p>The default account uses a hash-based signature in place of ECDSA. Hybrid mode adds an ECDSA co-signer. For existing Safes, a transaction guard can add a separate approval. These features address wallet authorization. They cannot guarantee the security of the device, the chain or every external integration.</p>
 
 <h3>What does ZK-ACE NOT protect against?</h3>
 <ul>
   <li><strong>Ethereum L1 consensus (BLS signatures):</strong> Ethereum's validator layer still relies on BLS until protocol-level leanSig / PQ upgrades ship (~2029+). A quantum break of consensus could disrupt liveness or reorg blocks, though it still could not forge a ZK-ACE vault authorization.</li>
   <li><strong>L2 sequencers and bridges:</strong> Sequencers can censor or reorder transactions, and third-party bridges/DeFi protocols secured by ECDSA multisigs inherit their own key-management risks.</li>
-  <li><strong>Transport security (TLS) &amp; client compromise:</strong> While RPC providers transition to ML-KEM TLS, secrets never leave your browser's isolated Web Worker — only signed UserOperations are transmitted. However, a compromised browser extension or OS malware can still access active browser memory; never store serious funds in pre-audit browser software.</li>
+  <li><strong>Browser and transport.</strong> A phrase entered in the vault passes through the browser interface. A worker does not protect against a compromised device. The configured RPC can see public addresses and signature verification requests.</li>
 </ul>
 
 <h2>2. Why SPHINCS⁻ C7 Default + Modular True-ZK STARK v2?</h2>
 
 <h3>Why did v2 switch the default from STARKs to SPHINCS⁻ C7?</h3>
 <p>In 2026, direct hash-based signatures engineered for EVM (<strong>SPHINCS⁻ C7</strong>, built by Nicolas Consigny / Ethereum Foundation PQ research) verify purely with the EVM's native 30-gas <code>KECCAK256</code> opcode:</p>
+<div role="region" tabindex="0" aria-label="Comparison" style="overflow-x:auto">
 <table>
   <thead><tr><th>Scheme</th><th>Assumption</th><th>Verify Gas</th><th>Full handleOps</th><th>Size</th><th>Stateless?</th></tr></thead>
   <tbody>
-    <tr><td><strong>ZK-ACE v2 · SPHINCS⁻ C7 (ERC-7913 · Lean 4 + Halmos)</strong></td><td>Keccak-256 only (NIST Cat-1 PQ)</td><td><strong>~106k</strong></td><td><strong>258,913</strong></td><td><strong>3,704 B</strong> (+65 B hybrid)</td><td>Yes (2<sup>24</sup> leaves)</td></tr>
-    <tr><td>SPHINCS⁻ C13 (Verity / Lean 4 verified)</td><td>Keccak-256 only (NIST Cat-1 PQ)</td><td>~105k–127k</td><td>~265k–290k</td><td>3,688–3,704 B</td><td>Yes</td></tr>
+    <tr><td><strong>ZK-ACE v2 · SPHINCS⁻ C7 (ERC-7913 · Lean 4 + Halmos)</strong></td><td>Keccak-256 only (Category 1 target)</td><td><strong>~106k</strong></td><td><strong>258,913</strong></td><td><strong>3,704 B</strong> (+65 B hybrid)</td><td>Yes (2<sup>24</sup> leaves)</td></tr>
+    <tr><td>SPHINCS⁻ C13 (Verity / Lean 4 verified)</td><td>Keccak-256 only (Category 1 target)</td><td>~105k–127k</td><td>~265k–290k</td><td>3,688–3,704 B</td><td>Yes</td></tr>
     <tr><td>Fireblocks ML-DSA-44 (FIPS 204, Solidity)</td><td>Module-LWE lattice</td><td>1,230,000</td><td>~1.40M+</td><td>2,420 B</td><td>Yes</td></tr>
     <tr><td>ZKnox ETHFALCON / EPERVIER (Solidity)</td><td>NTRU lattice</td><td>~1.8M / ~1.9M</td><td>~2.0M+</td><td>666 B / 2,202 B</td><td>Yes</td></tr>
     <tr><td><strong>ZK-ACE v2 · True-ZK STARK</strong></td><td>128-row Blinded Poseidon2 + Keccak</td><td>3,925,716</td><td>~4.35M / 6.14M</td><td>~24.4–24.6 KB</td><td>Yes</td></tr>
     <tr><td>PSE WHIR (KoalaBear ext4, Solidity)</td><td>Hash-only PCS (100b Johnson / 80b)</td><td>5,646,080 / 975,202</td><td>~5.8M / ~1.15M</td><td>~10–35 KB</td><td>Yes</td></tr>
-    <tr><td>Deprecated ZK-ACE v1</td><td>Broken non-ZK STARK + CRT bug</td><td>10,460,000</td><td>11.45M–12.50M</td><td>85,248 B</td><td>Unsafe</td></tr>
+  <tr><td>Retired v1</td><td colspan="5">Deprecated and unsafe. Do not use.</td></tr>
   </tbody>
 </table>
+</div>
 <p>Compared to v1, SPHINCS⁻ C7 is <strong>~99&times; cheaper to verify</strong>, <strong>~44&times; cheaper end-to-end via EntryPoint v0.7</strong>, and <strong>23&times; smaller in calldata</strong> — while resting strictly on the same conservative hash-only assumption (zero lattices, zero elliptic curves, zero trusted setup). And because SPHINCS⁻ is a <em>stateless</em> hash-based signature scheme (each signature selects a pseudo-random FORS+hypertree leaf from 2<sup>24</sup> leaves using dedicated zeroized <code>sk_prf</code> + message), you never risk catastrophic state-reuse failures like stateful XMSS/LMS (rotate keys after ~2<sup>15</sup> signatures to keep FORS multi-sign collisions negligible).</p>
 
 <h3>What happened to STARK proofs in v2?</h3>
-<p>We fixed every vulnerability in the STARK stack and shipped <strong>True-ZK STARK v2</strong> (<code>StarkVerifierV2.sol</code>) as an optional pluggable <code>IPqValidator</code> module: 128-row trace with 96 CSPRNG blinding rows (defeating Lagrange key extraction), full 256-bit secret, strict canonical <code>&lt; P</code> 8-byte BE unpacking (eliminating the v1 CRT forgery), explicit <code>friCom1 == keccak256(rem_le)</code> check, 64 KiB proof-size DoS cap, &ge; 28 unique-query floor, radix-4 FRI folding, Montgomery batch inversion, and deduplicated Merkle siblings — cutting proof size by 3.5&times; (~24.4 KB) and verification gas by 2.7&times; (3.93M gas).</p>
+<p>STARK v2 is an optional research validator. It uses a 128-row trace with 96 blinding rows, canonical field encodings and checks on query counts and proof size. The project reports about 3.93M gas to verify a sample proof. The local math and regression tests do not establish end-to-end zero knowledge or soundness.</p>
 
-<h3>How does 2-of-2 Hybrid Hardware Guardian + Quantum Sunset work?</h3>
-<p>Browser-only wallets face classical endpoint risk (browser extensions or OS malware), whereas classical hardware wallets alone face future quantum risk (Shor's algorithm against secp256k1). In ZK-ACE v2's <strong>2-of-2 Hybrid mode</strong> (<code>guardian &ne; address(0)</code>), every UserOperation and EIP-1271 signature requires <strong>both</strong> a valid post-quantum signature (SPHINCS⁻ C7 or STARK v2) <strong>and</strong> a human-readable <strong>EIP-712</strong> structured typed-data ECDSA signature from your hardware wallet (Ledger / Rabby / MetaMask via EIP-1193 <code>eth_signTypedData_v4</code>) packed as <code>pqSig || ecSig(65 B)</code>. Neither browser malware alone nor a quantum computer breaking ECDSA alone can steal funds. When you are ready to drop classical ECDSA permanently, trigger the 48-hour timelocked <strong>Quantum Sunset</strong> (<code>proposeGuardianUpdate(address(0))</code> &rarr; <code>confirmGuardianUpdate()</code>) to return to Pure Post-Quantum mode on the exact same vault address. Completing Quantum Sunset (or calling <code>invalidateSignatures()</code>) automatically increments <code>authEpoch</code> and permanently invalidates any PQ EIP-1271 or future-nonce UserOp signatures harvested prior to sunset. All of these properties are formally proved in Lean 4 and Halmos (<a href="/verification.html">see Formal Verification Certificate</a>).</p>
+<h3>How does 2-of-2 Hybrid Guardian + Quantum Sunset work?</h3>
+<p>Hybrid mode requires the PQ signature and an ECDSA guardian signature on typed data. The wallet sees hashes and counters. Independently check the intended action. You need both credentials to schedule and confirm a change back to pure PQ after the 48-hour delay. Confirmation updates the authorization epoch. A guardian alone cannot recover the account.</p>
+
+<h3>How does <code>ZkAceSafeGuard</code> protect existing Safe multisigs without moving funds?</h3>
+<p>A Safe can enroll a validator and proof of possession, then install the transaction guard. While active, it requires a separate single-signer or multisig approval when the Safe calls the transaction hook. Persistent approval and atomic execution are supported. Safe modules need separate review. The <a href="/scanner.html">scanner</a> uses nonce activity as a heuristic. An inactive configuration, missing module page, unknown validator or a reported address alone cannot establish protection.</p>
 
 <h3>Is ZK-ACE v2 formally verified?</h3>
-<p><strong>Yes — across two independent formal layers, a 25-check Source Sync Gate, plus 128,000-call stateful v2 invariant fuzzing.</strong> First, <strong>42 theorems in Lean 4.36.0</strong> (zero <code>sorry</code>, zero <code>native_decide</code>, zero custom axioms — verified verbatim by <code>#print axioms</code>) prove Yul-to-spec refinement of <code>SphincsC7Validator</code>, pairwise disjoint <code>H_msg</code> domains, exact SWAR &amp; ADRS injectivity, all <code>ZkAceAccountV2</code> invariants over arbitrary traces, <code>PqMultisigValidator</code> M-of-N distinct-signer &amp; cross-vault isolation, and Goldilocks <code>F_p[t]/(t^2 - t + 2)</code> Karatsuba/norm/Euler irreducibility &amp; STARK v2 anti-CRT soundness. Second, <strong>Halmos 0.3.3 + Z3 4.12.6</strong> proves <strong>20 symbolic EVM bytecode theorems</strong> directly on compiled Solc 0.8.28 Cancun deployment bytecode. See the full <a href="/verification.html">Formal Verification Certificate</a> (reproducible via <code>./formal/verify-all.sh</code>). Formal verification complements — and does not replace — an independent third-party audit.</p>
+<p>There are <a href="/verification.html">56 Lean model theorems, 37 selected source checks and 25 Halmos symbolic checks</a>. The local tests use simulated dependencies. They do not establish full implementation equivalence, every Safe integration or production readiness.</p>
 
 <h3>Can I upgrade my vault's validator later (e.g. when Ethereum ships PQ precompiles)?</h3>
-<p><strong>Yes — for real in v2.</strong> Unlike v1 (where <code>verifier</code> was <code>immutable</code>), <code>ZkAceAccountV2</code> stores a mutable <code>IPqValidator public validator</code> protected by a <strong>48-hour timelock</strong> (<code>proposeValidatorUpgrade</code> &rarr; <code>confirmValidatorUpgrade</code>, with <code>cancelValidatorUpgrade</code> allowed anytime, even while paused). You can upgrade from SPHINCS⁻ C7 to True-ZK STARK v2 or any future EIP PQ precompile validator without changing your vault address or moving funds.</p>
+<p>The account supports a 48-hour validator upgrade proposal followed by confirmation. Keep the original address and network. Make sure you can use the new validator and its credentials before proposing a change. Custom validators may require another client.</p>
 
-<h2>3. v1 Security Postmortem</h2>
+<h3>Can I try it without connecting a wallet?</h3>
+<p>Open the <a href="/scanner.html#trial">synthetic Safe review</a> to compare a preview before and after a nonce change. The <a href="https://vault.zkace.io/#trial">vault trial</a> checks a public signature locally and lets you explore simulated receipts. A bundle can succeed while your operation fails. Never retry based on the bundle alone.</p>
 
-<h3>Why are the May 2026 v1 deployments marked UNSAFE?</h3>
-<p>The v1 prover did not protect witness privacy and the original verifier did not reliably enforce proof validity. Do not use or fund any v1 deployment. The new code is a separate, pre-audit preview.</p>
+<h3>Does the vault support Ledger Clear Signing?</h3>
+<p>The vault requests a guardian signature through an injected EIP-1193 wallet. The request contains hashes and counters. The local ERC-7730 drafts have consistency checks only. No device support, registry submission or acceptance has been verified. The compact Rust signer is a prototype component for future device work.</p>
+
+<h2>3. Retired deployments</h2>
+<p>All May 2026 v1 deployments are deprecated and unsafe. Do not send funds. The current v2 preview also remains closed to deposits.</p>
 
 <h2>4. Multi-Chain &amp; Wallet Operations</h2>
 
 <h3>Can I deposit real funds on Arbitrum, Base, Optimism, or Ethereum right now?</h3>
-<p><strong>No — all four mainnet networks are currently Preview Only.</strong> Read-only RPC verification confirms canonical <code>EntryPoint v0.7</code> and the universal CREATE2 deployer are live on all four chains, while <code>ZkAceAccountFactoryV2</code>, <code>SphincsC7Validator</code>, and <code>StarkVerifierV2</code> have not yet been deployed on mainnet. The vault app automatically fails closed — hiding counterfactual deposit addresses, blocking QR codes, and disabling Receive/Send/Security UserOps — until exact runtime bytecode is verified on-chain.</p>
+<p><strong>No. All four networks are preview only.</strong> Deployment predictions and historical fork tests cannot confirm present network status.</p>
 
 <h3>Do I get the same vault address on Ethereum, Arbitrum, Base, and Optimism once deployed?</h3>
-<p><strong>Yes.</strong> ZK-ACE v2 deploys <code>SphincsC7Validator</code>, <code>StarkVerifierV2</code>, and <code>ZkAceAccountFactoryV2</code> via the universal CREATE2 deployer (<code>0x4e59b44847b379578588920ca78fbf26c0b4956c</code>), yielding identical infrastructure addresses on every EVM chain. Because <code>idCom</code> is chain-agnostic (<code>bytes32(pk_seed[0..16] || pk_root[0..16])</code> for SPHINCS⁻ C7 — also directly compatible with <strong>ERC-7913</strong> — or <code>Poseidon2(secret[0..4])</code> for STARK v2), your vault derives the <strong>exact same counterfactual address on all chains</strong>. Cross-chain replay protection is enforced on-chain by binding both <code>EntryPoint.getUserOpHash</code> (which includes <code>block.chainid</code>) and explicit <code>chainId</code> domain separation inside every validator signature/proof.</p>
+<p>Matching factory, initial validator, identity, guardian and salt produce the same predicted address. Each chain has independent state. Save the original address and network with your backup. After rotation, guardian changes or upgrades, supply that address and current phrase or public signer configuration on the original network. An unsupported validator requires a compatible external client.</p>
 
 <h3>How are keys derived from my 24-word recovery phrase?</h3>
-<pre><code>24-word BIP-39 mnemonic (256 bits entropy)
+<pre tabindex="0"><code>24-word BIP-39 mnemonic (256 bits entropy)
   &rarr; PBKDF2-HMAC-SHA512 (600,000 iterations, inside isolated Web Worker)
   &rarr; salt "ZK-ACE-SPHINCS-C7-v2"        &rarr; 64-byte SPHINCS⁻ C7 seed (sk_seed || sk_prf || pk_seed)
   &rarr; salt "ZK-ACE-STARK-V2-POSEIDON2"   &rarr; 32-byte (full 256-bit) STARK v2 secret (4 Goldilocks limbs)</code></pre>
-<p>All derivation, signing, and proving execute off the main thread in <code>crypto-worker.ts</code> and are zeroized in WASM and Worker memory via <code>ZeroizeOnDrop</code> / <code>.fill(0)</code> on lock or tab close.</p>
+<p>Derivation, signing and proving use a worker. Locking clears selected buffers and ends the worker session. Browser memory, clipboard history and backups cannot be guaranteed to disappear. The offline signer does not check the mnemonic word list or checksum.</p>
 
 <h3>Does ZK-ACE v2 work with ERC-4337 v0.7 bundlers, ERC-20s, NFTs, and EIP-1271?</h3>
-<p><strong>Yes.</strong> <code>ZkAceAccountV2._validateSignature</code> wraps validator calls in <code>try/catch</code> and returns <code>SIG_VALIDATION_FAILED (1)</code> instead of reverting, allowing public ERC-4337 v0.7 bundlers (Pimlico/Alto, Rundler, Stackup) to run <code>eth_estimateUserOperationGas</code> cleanly. The vault holds ETH, ERC-20s, ERC-721s, and ERC-1155s (<code>ERC721Holder</code> / <code>ERC1155Holder</code>) and implements <code>IERC1271.isValidSignature</code> with domain-separated signatures that cannot replay as UserOperations.</p>
+<p>The account supports ERC-4337 v0.7, contract signatures and ERC-721/1155 receipt hooks. The vault displays configured assets and supports encoded calls. It does not include a complete NFT manager or a built-in dApp connection service. Bundler and paymaster support varies. Pending UserOps need a receipt check before retrying. The SDK provides selected provider methods for an integrating application.</p>
 
 <h3>What happens if I lose my 24-word phrase?</h3>
-<p>Funds are permanently inaccessible — there is no admin key, server custody, or backdoor. While you still hold your phrase, you can rotate to a new 24-word phrase anytime via the 48-hour timelocked <code>proposeIdentityRotation</code> &rarr; <code>confirmIdentityRotation</code> flow (and abort any unauthorized attempt with <code>cancelIdentityRotation</code>, even while paused).</p>
+<p>A single signer who loses their recovery material cannot ask a server or guardian to restore it. A hybrid guardian is a required co-signer. Threshold accounts require enough available signers. Rotate while you still have the required credentials, keep the original address and network, and back up the new signer set before confirming.</p>
 </body>
 </html>

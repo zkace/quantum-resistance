@@ -1,0 +1,171 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ethereum/clear-signing-erc7730-registry/master/specs/erc7730-v2.schema.json",
+  "$comment": "ZK-ACE v2 Safe Guard (Pre-Audit Preview — submit upstream only after audited mainnet deployment and Sourcify verification)",
+  "context": {
+    "$id": "ZkAceSafeGuard",
+    "contract": {
+      "deployments": [
+        { "chainId": 1, "address": "0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D" },
+        { "chainId": 10, "address": "0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D" },
+        { "chainId": 8453, "address": "0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D" },
+        { "chainId": 42161, "address": "0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D" }
+      ]
+    }
+  },
+  "metadata": {
+    "owner": "ZK-ACE",
+    "contractName": "ZkAceSafeGuard",
+    "info": {
+      "url": "https://zkace.io"
+    },
+    "enums": {
+      "safeOperation": {
+        "0": "Call",
+        "1": "DelegateCall (High Risk)"
+      }
+    }
+  },
+  "display": {
+    "formats": {
+      "enable(address validator,bytes32 idCom,bytes popSig)": {
+        "intent": "Enable Post-Quantum Safe Guard",
+        "interpolatedIntent": "Enable PQ Guard with validator {validator}",
+        "fields": [
+          {
+            "path": "validator",
+            "label": "PQ Validator",
+            "format": "addressName",
+            "visible": "always"
+          },
+          {
+            "path": "idCom",
+            "label": "PQ Identity Commitment",
+            "format": "raw",
+            "visible": "always"
+          },
+          {
+            "path": "popSig",
+            "label": "Proof-of-Possession Sig",
+            "format": "raw",
+            "visible": "never"
+          }
+        ]
+      },
+      "approveTxHash(address safe,bytes32 safeTxHash,bytes pqSig)": {
+        "intent": "Approve Safe Transaction Hash",
+        "interpolatedIntent": "PQ-approve Safe {safe} tx {safeTxHash}",
+        "fields": [
+          {
+            "path": "safe",
+            "label": "Target Safe",
+            "format": "addressName",
+            "visible": "always"
+          },
+          {
+            "path": "safeTxHash",
+            "label": "Safe Tx Hash",
+            "format": "raw",
+            "visible": "always"
+          },
+          {
+            "path": "pqSig",
+            "label": "Post-Quantum Signature",
+            "format": "raw",
+            "visible": "never"
+          }
+        ]
+      },
+      "approveAndExec(address safe,address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,bytes safeSignatures,bytes pqSig)": {
+        "intent": "Atomic PQ + Safe Execute",
+        "interpolatedIntent": "Execute Safe {safe} operation {operation} on {to}",
+        "fields": [
+          {
+            "path": "safe",
+            "label": "Safe Account",
+            "format": "addressName",
+            "visible": "always"
+          },
+          {
+            "path": "to",
+            "label": "Target Address",
+            "format": "addressName",
+            "visible": "always"
+          },
+          {
+            "path": "value",
+            "label": "Native Value",
+            "format": "amount",
+            "visible": "always"
+          },
+          {
+            "path": "operation",
+            "label": "Safe Operation",
+            "format": "enum",
+            "params": {
+              "$ref": "$.metadata.enums.safeOperation"
+            },
+            "visible": "always"
+          },
+          {
+            "path": "data",
+            "label": "Inner Calldata",
+            "format": "raw",
+            "visible": "always"
+          },
+          {
+            "path": "safeTxGas",
+            "label": "Safe Tx Gas",
+            "format": "raw",
+            "visible": "always"
+          },
+          {
+            "path": "baseGas",
+            "label": "Base Gas",
+            "format": "raw",
+            "visible": "always"
+          },
+          {
+            "path": "gasPrice",
+            "label": "Gas Price",
+            "format": "raw",
+            "visible": "always"
+          },
+          {
+            "path": "gasToken",
+            "label": "Gas Token",
+            "format": "addressName",
+            "visible": "always"
+          },
+          {
+            "path": "refundReceiver",
+            "label": "Refund Receiver",
+            "format": "addressName",
+            "visible": "always"
+          },
+          {
+            "path": "safeSignatures",
+            "label": "Safe Owner Signatures",
+            "format": "raw",
+            "visible": "never"
+          },
+          {
+            "path": "pqSig",
+            "label": "Post-Quantum Signature",
+            "format": "raw",
+            "visible": "never"
+          }
+        ]
+      },
+      "revokeApprovals()": {
+        "intent": "Revoke All Pending PQ Safe Approvals",
+        "interpolatedIntent": "Increment PQ epoch and cancel all pending Safe approvals",
+        "fields": []
+      },
+      "disable()": {
+        "intent": "Disable Post-Quantum Safe Guard",
+        "interpolatedIntent": "Disable PQ Safe Guard enforcement for this Safe",
+        "fields": []
+      }
+    }
+  }
+}

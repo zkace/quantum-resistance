@@ -1,14 +1,19 @@
+# Canonical CREATE2 builds MUST run from the repository root (`foundry.toml`) so Solc
+# metadata paths (`contracts/src/...`) match the predicted CREATE2 addresses and runtime hashes.
+# Keep subdir outputs isolated so running Forge inside `contracts/` never overwrites root `contracts/out`.
 [profile.default]
 src = "src"
-out = "out"
+out = "out-local"
+cache_path = "cache-local"
 libs = ["lib"]
 test = "test"
 script = "script"
 solc = "0.8.28"
+evm_version = "prague"
 optimizer = true
 optimizer_runs = 200
 via_ir = true
-ffi = true
+ffi = false
 
 # Keep local-contract testing simple; proof-backed STARK fixtures are documented to run from the repo root config.
 fs_permissions = [{ access = "read", path = "./test/fixtures" }]

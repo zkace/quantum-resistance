@@ -1,0 +1,105 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ethereum/clear-signing-erc7730-registry/master/specs/erc7730-v2.schema.json",
+  "$comment": "ZK-ACE v2 2-of-2 Hardware Guardian Co-Signature (Pre-Audit Preview — chain-only deployments match per-user CREATE2 vaults via domain name/version)",
+  "context": {
+    "$id": "ZkAceAccountV2HybridEip712",
+    "eip712": {
+      "domain": {
+        "name": "ZK-ACE Vault",
+        "version": "2"
+      },
+      "deployments": [
+        { "chainId": 1 },
+        { "chainId": 10 },
+        { "chainId": 8453 },
+        { "chainId": 42161 }
+      ],
+      "schemas": [
+        {
+          "primaryType": "HybridUserOp",
+          "types": {
+            "EIP712Domain": [
+              { "name": "name", "type": "string" },
+              { "name": "version", "type": "string" },
+              { "name": "chainId", "type": "uint256" },
+              { "name": "verifyingContract", "type": "address" }
+            ],
+            "HybridUserOp": [
+              { "name": "userOpHash", "type": "bytes32" },
+              { "name": "zkNonce", "type": "uint256" },
+              { "name": "authEpoch", "type": "uint64" }
+            ]
+          }
+        },
+        {
+          "primaryType": "HybridEip1271",
+          "types": {
+            "EIP712Domain": [
+              { "name": "name", "type": "string" },
+              { "name": "version", "type": "string" },
+              { "name": "chainId", "type": "uint256" },
+              { "name": "verifyingContract", "type": "address" }
+            ],
+            "HybridEip1271": [
+              { "name": "hash", "type": "bytes32" },
+              { "name": "authEpoch", "type": "uint64" }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "owner": "ZK-ACE",
+    "contractName": "ZkAceAccountV2",
+    "info": {
+      "url": "https://zkace.io"
+    }
+  },
+  "display": {
+    "formats": {
+      "HybridUserOp(bytes32 userOpHash,uint256 zkNonce,uint64 authEpoch)": {
+        "intent": "Co-Sign ZK-ACE 2-of-2 Vault Action",
+        "interpolatedIntent": "Co-sign UserOp {userOpHash} (nonce {zkNonce}, epoch {authEpoch})",
+        "fields": [
+          {
+            "path": "userOpHash",
+            "label": "ERC-4337 UserOp Hash",
+            "format": "raw",
+            "visible": "always"
+          },
+          {
+            "path": "zkNonce",
+            "label": "Vault PQ Nonce",
+            "format": "raw",
+            "visible": "always"
+          },
+          {
+            "path": "authEpoch",
+            "label": "Auth Epoch",
+            "format": "raw",
+            "visible": "always"
+          }
+        ]
+      },
+      "HybridEip1271(bytes32 hash,uint64 authEpoch)": {
+        "intent": "Co-Sign ZK-ACE 2-of-2 Message",
+        "interpolatedIntent": "Co-sign EIP-1271 digest {hash} (epoch {authEpoch})",
+        "fields": [
+          {
+            "path": "hash",
+            "label": "Message / Typed Digest",
+            "format": "raw",
+            "visible": "always"
+          },
+          {
+            "path": "authEpoch",
+            "label": "Auth Epoch",
+            "format": "raw",
+            "visible": "always"
+          }
+        ]
+      }
+    }
+  }
+}

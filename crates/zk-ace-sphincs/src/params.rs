@@ -5,7 +5,7 @@
 //!   FIPS 205 SLH-DSA-128 & AES-128); recommended up to ~2^15 (32,768) signatures before rotation.
 //! - Signature size: 3,704 bytes.
 //! - Public key size: 32 bytes (16-byte pkSeed || 16-byte pkRoot).
-//! - EVM verify gas: ~96k-104k gas (native Keccak-256).
+//! - EVM verify gas: ~106k gas (native Keccak-256).
 
 pub const N: usize = 16; // 128-bit hash nodes
 pub const H: usize = 24; // Total hypertree height (2^24 leaves)

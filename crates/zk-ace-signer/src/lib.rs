@@ -1,8 +1,11 @@
 //! ZK-ACE v2 Air-Gapped Offline Signer & M-of-N Post-Quantum Multisig Assembler.
 //!
-//! Zero network dependencies. Every secret buffer is explicitly zeroized after use.
+//! Zero network dependencies. Input and key buffers are cleared on a best-effort basis.
 //! Byte-for-byte compatible with `ZkAceAccountV2.sol`, `SphincsC7Validator.sol`,
 //! `PqMultisigValidator.sol`, and `vault-app`'s Watch-Only / Air-Gapped signing flow.
+
+pub mod bip39;
+pub use bip39::validate_bip39_english;
 
 use serde::{Deserialize, Serialize};
 use tiny_keccak::{Hasher, Keccak};
@@ -14,10 +17,16 @@ pub const SIGNING_REQUEST_SCHEMA: &str = "zkace-signing-request/2";
 pub const SIGNED_BUNDLE_SCHEMA: &str = "zkace-signed-bundle/2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum RequestKind {
+    #[serde(rename = "userop")]
     UserOp,
+    #[serde(rename = "eip1271")]
     Eip1271,
+    #[serde(rename = "safeguard-approve")]
+    SafeGuardApprove,
+    #[serde(rename = "safeguard-pop")]
+    SafeGuardPop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +37,32 @@ pub struct MultisigConfig {
     pub signers: Vec<String>,
 }
 
+// JavaScript cannot encode all u64 values as JSON numbers. Accept exact
+// decimal strings as well as the original integer representation.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Counter {
+    Number(u64),
+    Decimal(String),
+}
+
+impl Counter {
+    fn exact<E: serde::de::Error>(self) -> Result<u64, E> {
+        match self {
+            Self::Number(n) => Ok(n),
+            Self::Decimal(s) => s.parse().map_err(E::custom),
+        }
+    }
+}
+
+fn exact_counter<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    Counter::deserialize(d)?.exact()
+}
+
+fn optional_counter<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    Option::<Counter>::deserialize(d)?.map(Counter::exact).transpose()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SigningRequest {
@@ -35,16 +70,27 @@ pub struct SigningRequest {
     pub kind: RequestKind,
     pub chain_id: u64,
     pub vault_address: String,
+    #[serde(default = "default_zero_address")]
     pub guardian: String,
+    #[serde(deserialize_with = "exact_counter")]
     pub auth_epoch: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "optional_counter", skip_serializing_if = "Option::is_none")]
     pub zk_nonce: Option<u64>,
-    /// 32-byte UserOp hash (for `userop`) or EIP-1271 digest (for `eip1271`).
+    /// 32-byte UserOp hash (`userop`), EIP-1271 digest (`eip1271`), Safe tx hash (`safeguard-approve`),
+    /// or commitment (`safeguard-pop`).
     pub digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validator_address: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multisig: Option<MultisigConfig>,
+}
+
+fn default_zero_address() -> String {
+    "0x0000000000000000000000000000000000000000".to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +161,54 @@ pub fn pq_eip1271_message(guardian: &[u8; 20], auth_epoch: u64, hash: &[u8; 32])
         guardian,
         &auth_epoch.to_be_bytes(),
         hash,
+    ])
+}
+
+fn u64_to_be_u256(v: u64) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[24..32].copy_from_slice(&v.to_be_bytes());
+    out
+}
+
+/// Exact match to `ZkAceSafeGuard.pqSafeApprovalMessage(safe, pqEpoch, safeTxHash)`:
+/// `keccak256(abi.encodePacked("ZK-ACE:SAFE-GUARD:v1", uint256(chainId), guard, safe, uint64(pqEpoch), safeTxHash))`
+pub fn pq_safe_approval_message(
+    chain_id: u64,
+    guard: &[u8; 20],
+    safe: &[u8; 20],
+    pq_epoch: u64,
+    safe_tx_hash: &[u8; 32],
+) -> [u8; 32] {
+    let cid = u64_to_be_u256(chain_id);
+    keccak256(&[
+        b"ZK-ACE:SAFE-GUARD:v1",
+        &cid,
+        guard,
+        safe,
+        &pq_epoch.to_be_bytes(),
+        safe_tx_hash,
+    ])
+}
+
+/// Exact match to `ZkAceSafeGuard.pqProofOfPossessionMessage(safe, nextEpoch, validator, idCom)`:
+/// `keccak256(abi.encodePacked("ZK-ACE:SAFE-POP:v1", uint256(chainId), guard, safe, uint64(nextEpoch), validator, idCom))`
+pub fn pq_safe_pop_message(
+    chain_id: u64,
+    guard: &[u8; 20],
+    safe: &[u8; 20],
+    next_epoch: u64,
+    validator: &[u8; 20],
+    id_com: &[u8; 32],
+) -> [u8; 32] {
+    let cid = u64_to_be_u256(chain_id);
+    keccak256(&[
+        b"ZK-ACE:SAFE-POP:v1",
+        &cid,
+        guard,
+        safe,
+        &next_epoch.to_be_bytes(),
+        validator,
+        id_com,
     ])
 }
 
@@ -200,6 +294,9 @@ pub fn resolve_signing_target(
             req.schema
         ));
     }
+    if req.kind == RequestKind::UserOp && req.zk_nonce.is_none() {
+        return Err("zkNonce is required for userop signing requests".into());
+    }
     let vault = parse_hex_exact::<20>(&req.vault_address, "vaultAddress")?;
     let guardian = parse_hex_exact::<20>(&req.guardian, "guardian")?;
     let digest = parse_hex_exact::<32>(&req.digest, "digest")?;
@@ -207,6 +304,27 @@ pub fn resolve_signing_target(
     let acct_scoped = match req.kind {
         RequestKind::UserOp => pq_user_op_message(&vault, &guardian, req.auth_epoch, &digest),
         RequestKind::Eip1271 => pq_eip1271_message(&guardian, req.auth_epoch, &digest),
+        RequestKind::SafeGuardApprove => {
+            let guard_hex = req
+                .guard_address
+                .as_deref()
+                .ok_or_else(|| "guardAddress is required for safeguard-approve requests".to_string())?;
+            let guard = parse_hex_exact::<20>(guard_hex, "guardAddress")?;
+            pq_safe_approval_message(req.chain_id, &guard, &vault, req.auth_epoch, &digest)
+        }
+        RequestKind::SafeGuardPop => {
+            let guard_hex = req
+                .guard_address
+                .as_deref()
+                .ok_or_else(|| "guardAddress is required for safeguard-pop requests".to_string())?;
+            let val_hex = req
+                .validator_address
+                .as_deref()
+                .ok_or_else(|| "validatorAddress is required for safeguard-pop requests".to_string())?;
+            let guard = parse_hex_exact::<20>(guard_hex, "guardAddress")?;
+            let validator = parse_hex_exact::<20>(val_hex, "validatorAddress")?;
+            pq_safe_pop_message(req.chain_id, &guard, &vault, req.auth_epoch, &validator, &digest)
+        }
     };
 
     if let Some(ms) = &req.multisig {
@@ -215,8 +333,13 @@ pub fn resolve_signing_target(
             parsed.push(parse_hex_exact::<32>(s, &format!("multisig.signers[{i}]"))?);
         }
         let ms_id_com = compute_multisig_commitment(ms.threshold, &parsed)?;
+        if req.kind == RequestKind::SafeGuardPop && digest != ms_id_com {
+            return Err("SafeGuardPop digest must equal computed multisigCommitment".into());
+        }
         let ms_scoped = match req.kind {
-            RequestKind::UserOp => multisig_user_op_message(&ms_id_com, &acct_scoped),
+            RequestKind::UserOp | RequestKind::SafeGuardApprove | RequestKind::SafeGuardPop => {
+                multisig_user_op_message(&ms_id_com, &acct_scoped)
+            }
             RequestKind::Eip1271 => multisig_eip1271_message(&ms_id_com, &acct_scoped),
         };
         Ok((vault, ms_scoped, Some((ms_id_com, parsed))))
@@ -257,6 +380,20 @@ pub fn sign_request_with_keypair(
             let sig = kp.sign_user_op(req.chain_id, nonce, &target_hash)?;
             if !verify_user_op(&my_com, req.chain_id, nonce, &target_hash, &sig) {
                 return Err("Internal self-verification of SPHINCS- C7 UserOp signature failed".into());
+            }
+            sig
+        }
+        RequestKind::SafeGuardApprove | RequestKind::SafeGuardPop => {
+            if req.kind == RequestKind::SafeGuardPop && req.multisig.is_none() {
+                let req_com = parse_hex_exact::<32>(&req.digest, "digest")?;
+                if req_com != my_com {
+                    return Err("SafeGuardPop digest does not match loaded keypair commitment".into());
+                }
+            }
+            let nonce = req.auth_epoch;
+            let sig = kp.sign_user_op(req.chain_id, nonce, &target_hash)?;
+            if !verify_user_op(&my_com, req.chain_id, nonce, &target_hash, &sig) {
+                return Err("Internal self-verification of SPHINCS- C7 SafeGuard signature failed".into());
             }
             sig
         }
@@ -350,6 +487,9 @@ pub fn assemble_multisig_signature(
                     .ok_or_else(|| "zkNonce required for userop assembly".to_string())?;
                 verify_user_op(&signer_com, req.chain_id, nonce, &target_hash, &sig_bytes)
             }
+            RequestKind::SafeGuardApprove | RequestKind::SafeGuardPop => {
+                verify_user_op(&signer_com, req.chain_id, req.auth_epoch, &target_hash, &sig_bytes)
+            }
             RequestKind::Eip1271 => {
                 verify_eip1271(&signer_com, req.chain_id, &vault, &target_hash, &sig_bytes)
             }
@@ -393,6 +533,36 @@ pub fn assemble_multisig_signature(
 mod tests {
     use super::*;
 
+    #[test]
+    fn sdk_safe_vectors_and_exact_browser_counters() {
+        let mut payload = serde_json::json!({
+            "schema": SIGNING_REQUEST_SCHEMA,
+            "kind": "safeguard-approve",
+            "chainId": 42161,
+            "vaultAddress": "0x4444444444444444444444444444444444444444",
+            "guardAddress": "0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D",
+            "authEpoch": 1,
+            "digest": format!("0x{}", "22".repeat(32)),
+        });
+        let target = |data| {
+            let request: SigningRequest = serde_json::from_value(data).unwrap();
+            hex::encode(resolve_signing_target(&request).unwrap().1)
+        };
+        assert_eq!(target(payload.clone()), "b4f631493863c1017e127c257d2797d906ec79c2854a5d7f742b7059ef11cee7");
+        payload["kind"] = "safeguard-pop".into();
+        payload["validatorAddress"] = "0x5509c61adFE7Fe3af7086a8cc3f62189650E1f09".into();
+        payload["digest"] = format!("0x{}", "11".repeat(32)).into();
+        assert_eq!(target(payload.clone()), "be0963cbdd5488de6406ed5277beb35537f914518a6b6b84b558f282d92de8b7");
+        payload["kind"] = "userop".into();
+        payload["authEpoch"] = "18446744073709551615".into();
+        payload["zkNonce"] = "9007199254740993".into();
+        let req: SigningRequest = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(req.auth_epoch, u64::MAX);
+        assert_eq!(req.zk_nonce, Some(9007199254740993));
+        payload["zkNonce"] = "18446744073709551616".into();
+        assert!(serde_json::from_value::<SigningRequest>(payload).is_err());
+    }
+
     fn test_kp(tag: u8) -> SphincsKeypair {
         SphincsKeypair::from_master_seed(&[tag; 64]).unwrap()
     }
@@ -409,6 +579,8 @@ mod tests {
             auth_epoch: 2,
             zk_nonce: Some(7),
             digest: format!("0x{}", "aa".repeat(32)),
+            guard_address: None,
+            validator_address: None,
             summary: Some("Transfer 0.5 ETH to 0x2222...".into()),
             multisig: None,
         };
@@ -454,6 +626,8 @@ mod tests {
             auth_epoch: 0,
             zk_nonce: Some(0),
             digest: format!("0x{}", "bb".repeat(32)),
+            guard_address: None,
+            validator_address: None,
             summary: Some("2-of-3 PQ treasury transfer".into()),
             multisig: Some(MultisigConfig {
                 threshold: 2,
@@ -484,5 +658,104 @@ mod tests {
         raw[0] ^= 0xff;
         tampered.signature = format!("0x{}", hex::encode(raw));
         assert!(assemble_multisig_signature(&req, &[b0, tampered]).is_err());
+    }
+
+    #[test]
+    fn offline_safeguard_pop_and_approve_1of1_and_2of3() {
+        let kp_a = test_kp(0x31);
+        let kp_b = test_kp(0x32);
+        let kp_c = test_kp(0x33);
+
+        let guard_addr = "0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D".to_string();
+        let sph_addr = "0x5509c61adFE7Fe3af7086a8cc3f62189650E1f09".to_string();
+        let msig_addr = "0xa56De45004c9b331D61ef9b467BB8703321c0488".to_string();
+        let safe_addr = "0x4444444444444444444444444444444444444444".to_string();
+
+        // 1-of-1 SafeGuard Proof-of-Possession
+        let pop_req = SigningRequest {
+            schema: SIGNING_REQUEST_SCHEMA.into(),
+            kind: RequestKind::SafeGuardPop,
+            chain_id: 42161,
+            vault_address: safe_addr.clone(),
+            guardian: default_zero_address(),
+            auth_epoch: 1,
+            zk_nonce: None,
+            digest: format!("0x{}", hex::encode(kp_a.commitment())),
+            guard_address: Some(guard_addr.clone()),
+            validator_address: Some(sph_addr),
+            summary: Some("Enroll ZkAceSafeGuard (epoch 1)".into()),
+            multisig: None,
+        };
+        let pop_bundle = sign_request_with_keypair(&kp_a, &pop_req).unwrap();
+        assert_eq!(pop_bundle.signature.len(), 2 + SIG_SIZE * 2);
+        // Wrong keypair for 1-of-1 PoP MUST fail!
+        assert!(sign_request_with_keypair(&kp_b, &pop_req).is_err());
+
+        // 2-of-3 SafeGuard Approve
+        let raw_coms = vec![
+            format!("0x{}", hex::encode(kp_a.commitment())),
+            format!("0x{}", hex::encode(kp_b.commitment())),
+            format!("0x{}", hex::encode(kp_c.commitment())),
+        ];
+        let sorted = sort_and_validate_commitments(&raw_coms).unwrap();
+        let sorted_hex: Vec<String> = sorted.iter().map(|c| format!("0x{}", hex::encode(c))).collect();
+        let ms_com = compute_multisig_commitment(2, &sorted).unwrap();
+        let kps = [&kp_a, &kp_b, &kp_c];
+        let kp_at = |idx: usize| -> &SphincsKeypair {
+            *kps.iter().find(|k| k.commitment() == sorted[idx]).unwrap()
+        };
+
+        let pop_ms_req = SigningRequest {
+            schema: SIGNING_REQUEST_SCHEMA.into(),
+            kind: RequestKind::SafeGuardPop,
+            chain_id: 42161,
+            vault_address: safe_addr.clone(),
+            guardian: default_zero_address(),
+            auth_epoch: 1,
+            zk_nonce: None,
+            digest: format!("0x{}", hex::encode(ms_com)),
+            guard_address: Some(guard_addr.clone()),
+            validator_address: Some(msig_addr),
+            summary: Some("Enroll 2-of-3 PqMultisig SafeGuard".into()),
+            multisig: Some(MultisigConfig {
+                threshold: 2,
+                signers: sorted_hex.clone(),
+            }),
+        };
+        let p0 = sign_request_with_keypair(kp_at(0), &pop_ms_req).unwrap();
+        let p1 = sign_request_with_keypair(kp_at(1), &pop_ms_req).unwrap();
+        let pop_assembled = assemble_multisig_signature(&pop_ms_req, &[p1, p0]).unwrap();
+        assert_eq!(pop_assembled.len(), 7508);
+
+        let app_req = SigningRequest {
+            kind: RequestKind::SafeGuardApprove,
+            digest: format!("0x{}", "cc".repeat(32)),
+            validator_address: None,
+            summary: Some("Approve Safe tx 0xcccc...".into()),
+            ..pop_ms_req
+        };
+        let a2 = sign_request_with_keypair(kp_at(2), &app_req).unwrap();
+        let a0 = sign_request_with_keypair(kp_at(0), &app_req).unwrap();
+        let app_assembled = assemble_multisig_signature(&app_req, &[a2, a0]).unwrap();
+        assert_eq!(app_assembled.len(), 7508);
+    }
+
+    #[test]
+    fn bip39_english_wordlist_and_checksum_enforcement() {
+        let valid12 = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let valid24 = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+        assert!(validate_bip39_english(valid12).is_ok());
+        assert!(validate_bip39_english(valid24).is_ok());
+
+        // Valid words, invalid checksum (last word changed)
+        let bad_cs = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
+        assert!(validate_bip39_english(bad_cs).unwrap_err().contains("checksum"));
+
+        // Typo not in English BIP-39 wordlist
+        let typo = "abandno abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        assert!(validate_bip39_english(typo).unwrap_err().contains("wordlist"));
+
+        // Invalid word count
+        assert!(validate_bip39_english("abandon abandon about").unwrap_err().contains("word count"));
     }
 }

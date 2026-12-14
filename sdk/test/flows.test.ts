@@ -396,3 +396,48 @@ it('distinguishes definite invalid parameters from a duplicate or missing acknow
   await expect(client.submitUserOp(unsigned)).rejects.toBeInstanceOf(SubmissionUncertain);
   await expect(client.submitUserOp(unsigned)).rejects.toBeInstanceOf(SubmissionUncertain);
 });
+
+it('matches every canonical cross-language vector in docs/zkace-v2-vectors.json', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { hashTypedData } = await import('viem');
+  const {
+    computePqUserOpMessage, computePqEip1271Message, buildHybridEip1271TypedData,
+    sortAndValidateSigners, computeMultisigUserOpMessage, computeMultisigEip1271Message,
+    computeSafePopMessage, computeSafeApprovalMessage,
+  } = await import('../src/index.js');
+  const v = JSON.parse(readFileSync(new URL('../../docs/zkace-v2-vectors.json', import.meta.url), 'utf8'));
+  const ep = v.entryPointV07UserOpHash;
+  const opV = buildUnsignedUserOp({
+    sender: ep.sender, callData: ep.callData, nonce: BigInt(ep.nonce),
+    callGasLimit: BigInt(ep.callGasLimit), verificationGasLimit: BigInt(ep.verificationGasLimit),
+    preVerificationGas: BigInt(ep.preVerificationGas),
+    maxFeePerGas: BigInt(ep.maxFeePerGas), maxPriorityFeePerGas: BigInt(ep.maxPriorityFeePerGas),
+  });
+  expect(computeUserOpHashV07(opV, BigInt(ep.chainId), ep.entryPoint)).toBe(ep.expectedUserOpHash);
+  const acc = v.accountV2Domains;
+  expect(computePqUserOpMessage(acc.account, acc.guardian, BigInt(acc.largeCounter), acc.userOpHash)).toBe(acc.expectedPqUserOpMessage);
+  expect(computePqEip1271Message(acc.guardian, BigInt(acc.largeCounter), acc.eip1271Hash)).toBe(acc.expectedPqEip1271Message);
+  expect(hashTypedData(buildHybridUserOpTypedData({
+    chainId: BigInt(acc.chainId), account: acc.account, userOpHash: acc.userOpHash,
+    zkNonce: BigInt(acc.largeCounter), authEpoch: BigInt(acc.hybridUserOpAuthEpoch),
+  }))).toBe(acc.expectedHybridUserOpDigest);
+  expect(hashTypedData(buildHybridEip1271TypedData({
+    chainId: BigInt(acc.chainId), account: acc.account, hash: acc.eip1271Hash, authEpoch: BigInt(acc.largeCounter),
+  }))).toBe(acc.expectedHybridEip1271Digest);
+  const ms = v.pqMultisigV1;
+  const sorted = sortAndValidateSigners(ms.unsortedSigners);
+  expect(sorted).toEqual(ms.sortedSigners);
+  const msCom = computeMultisigCommitment(ms.threshold, sorted);
+  expect(msCom).toBe(ms.expectedCommitment);
+  expect(computeMultisigUserOpMessage(msCom, acc.expectedPqUserOpMessage)).toBe(ms.expectedOpSubMessage);
+  expect(computeMultisigEip1271Message(msCom, acc.expectedPqEip1271Message)).toBe(ms.expectedEip1271SubMessage);
+  const sg = v.safeGuardV1;
+  expect(computeSafePopMessage({
+    chainId: BigInt(sg.chainId), guard: sg.guardAddress, safe: sg.safe,
+    nextEpoch: BigInt(sg.epoch), validator: sg.validator, idCom: sg.idCom,
+  })).toBe(sg.expectedPopMessage);
+  expect(computeSafeApprovalMessage({
+    chainId: BigInt(sg.chainId), guard: sg.guardAddress, safe: sg.safe,
+    pqEpoch: BigInt(sg.epoch), safeTxHash: sg.safeTxHash,
+  })).toBe(sg.expectedApprovalMessage);
+});

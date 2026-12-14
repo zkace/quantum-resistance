@@ -49,9 +49,11 @@ export async function checkReadEndpoints(urls: string[], read: (url: string) => 
   }
 }
 
+const SAFE_SUBMISSION_CODE = /^(?:http:[1-5]\d\d|rpc:-325\d\d|ambiguous)$/;
+
 export function diagnostics(report: ChainReadinessReport, options: {
   settingsBlocked?: boolean; custom: boolean; fallback: boolean; customBundler: boolean; paymaster: boolean; pending: boolean;
-  accountError: boolean; simulation: boolean; release: boolean;
+  accountError: boolean; simulation: boolean; release: boolean; lastSubmissionCode?: string;
 }) {
   // Positive list of non-identifying fields. Never copy RPC messages or vault state.
   const state = options.settingsBlocked ? 'settings-blocked' : report.status === 'checking' ? 'checking' : report.rpcError !== null ? 'rpc-error'
@@ -64,6 +66,8 @@ export function diagnostics(report: ChainReadinessReport, options: {
     bundler: options.settingsBlocked ? 'off' : options.customBundler ? 'custom' : 'default',
     paymasterConfigured: options.paymaster, localSimulation: options.simulation,
     pending: options.pending, accountError: options.accountError,
+    ...(options.lastSubmissionCode && SAFE_SUBMISSION_CODE.test(options.lastSubmissionCode)
+      ? { lastSubmissionCode: options.lastSubmissionCode } : {}),
     ...(report.chainIdMatched && !report.rpcError && report.status !== 'checking' ? {
       runtimeMatched: Object.fromEntries(checks.map(name => [name, report[name].bytecodeMatched])),
       immutablesMatched: report.factoryImmutablesVerified,

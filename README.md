@@ -13,7 +13,7 @@ ZK-ACE v2 is a preview ERC-4337 v0.7 smart account with hash-based authorization
 
 Based on [ZK-ACE: Identity-Centric Zero-Knowledge Authorization for Post-Quantum Blockchain Systems](https://arxiv.org/abs/2603.07974v2) (Wang, 2026) and the Ethereum Foundation PQ team's SPHINCS⁻ C7 construction.
 
-**Website:** [zkace.io](https://zkace.io) | **Quantum X-Ray:** [zkace.io/scanner.html](https://zkace.io/scanner.html) | **App:** [vault.zkace.io](https://vault.zkace.io) | **Formal Proofs:** [zkace.io/verification.html](https://zkace.io/verification.html) | **FAQ:** [zkace.io/faq.html](https://zkace.io/faq.html) | **FV Report:** [`docs/formal-verification.md`](docs/formal-verification.md)
+**Website:** [zkace.io](https://zkace.io) | **Quantum X-Ray:** [zkace.io/scanner.html](https://zkace.io/scanner.html) | **App:** [vault.zkace.io](https://vault.zkace.io) | **Formal Proofs:** [zkace.io/verification.html](https://zkace.io/verification.html) | **FAQ:** [zkace.io/faq.html](https://zkace.io/faq.html) | **Protocol Spec:** [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md) | **FV Report:** [`docs/formal-verification.md`](docs/formal-verification.md)
 
 > **Preview only · Pre-audit.** Do not send funds or use real credentials. Treat all four mainnet targets as preview. The vault enforces an explicit pre-audit release gate (`PUBLIC_LIVE_RELEASE_ENABLED = false` by default) in addition to read-only bytecode checks, so permissionless CREATE2 deployment cannot unlock public mainnet deposits prior to audit sign-off. Earlier v1 deployments are deprecated. See the [status](docs/current-status.md).
 
@@ -158,6 +158,7 @@ node scripts/release-manifest.mjs --preview
 python3 -B scripts/check-sdk-package.py
 node vault-app/scripts/testnet-demo.mjs offline
 node vault-app/scripts/ledger-vectors.mjs
+node scripts/verify-spec-vectors.mjs
 ```
 
 Build from the repository root. The vault prebuild smoke test needs the public C7 vectors in `contracts/test/fixtures/sphincs/`. `scripts/verify-wasm.sh` uses the locked web bindings, remaps build paths, removes the name section and compares two binaries, two JS files and four declarations. It uses no separate optimizer. Supply a new directory argument to retain generated candidates for review on mismatch. Optional build-time HTTPS RPC/bundler/paymaster overrides for `vault-app` are documented in `vault-app/.env.example`. The tracked source tree and its untracked additions must be reviewed and pinned together.

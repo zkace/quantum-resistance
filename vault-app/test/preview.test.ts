@@ -20,10 +20,15 @@ it('uses a single complete report and stops on wrong network, conflicting eviden
 
 it('does not expose raw failure details in a shareable support record', () => {
   const report = { ...offlinePreview(1), reasons: ['https://example.invalid/'], rpcError: 'private details' };
-  const record = diagnostics(report, { custom: true, fallback: false, customBundler: true, paymaster: true,
-    pending: true, accountError: true, simulation: false, release: false });
+  const base = { custom: true, fallback: false, customBundler: true, paymaster: true,
+    pending: true, accountError: true, simulation: false, release: false };
+  const record = diagnostics(report, { ...base, lastSubmissionCode: 'https://secret.invalid/private' });
   expect(record.state).toBe('rpc-error');
+  expect('lastSubmissionCode' in record).toBe(false);
   expect(JSON.stringify(record)).not.toMatch(/private|https|0x/);
+  expect(diagnostics(report, { ...base, lastSubmissionCode: 'rpc:-32500' }).lastSubmissionCode).toBe('rpc:-32500');
+  expect(diagnostics(report, { ...base, lastSubmissionCode: 'http:429' }).lastSubmissionCode).toBe('http:429');
+  expect(diagnostics(report, { ...base, lastSubmissionCode: 'ambiguous' }).lastSubmissionCode).toBe('ambiguous');
   expect(() => validateEndpointUrl('https://example.invalid/path#fragment')).toThrow();
 });
 

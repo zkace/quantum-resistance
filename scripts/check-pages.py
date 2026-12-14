@@ -20,6 +20,9 @@ class Page(HTMLParser):
         self.fields = []
         self.targets = []
         self.links = []
+        self.has_csp = False
+        self.unsafe_blank = []
+        self.external_fonts = []
         self.inside_label = False
         self.feed(path.read_text())
         self.close()
@@ -40,8 +43,17 @@ class Page(HTMLParser):
             raise ValueError(f"{self.path} has an unnamed dialog {name}")
         for attr in ("aria-labelledby", "aria-describedby", "for"):
             self.targets.extend(attrs.get(attr, "").split())
+        if tag == "meta" and (attrs.get("http-equiv") or "").lower() == "content-security-policy" and attrs.get("content"):
+            self.has_csp = True
+        if tag == "a" and attrs.get("target") == "_blank":
+            rels = set((attrs.get("rel") or "").lower().split())
+            if "noopener" not in rels:
+                self.unsafe_blank.append(attrs.get("href", ""))
         for attr in ("src", "href"):
-            url = urlsplit(attrs.get(attr, ""))
+            raw_val = attrs.get(attr, "")
+            if "fonts.googleapis.com" in raw_val or "fonts.gstatic.com" in raw_val:
+                self.external_fonts.append(raw_val)
+            url = urlsplit(raw_val)
             if not url.scheme and not url.netloc and (url.path or url.fragment):
                 self.links.append(url)
 
@@ -53,6 +65,10 @@ class Page(HTMLParser):
         errors = [f"duplicate id {k}" for k, v in self.ids.items() if v > 1]
         errors.extend(f"missing target {k}" for k in self.targets if k not in self.ids)
         errors.extend(f"unlabelled control {k}" for k in self.fields if k not in self.labels)
+        if not self.has_csp:
+            errors.append("missing Content-Security-Policy meta tag")
+        errors.extend(f"target=_blank missing rel=noopener ({href})" for href in self.unsafe_blank)
+        errors.extend(f"external font request forbidden ({href})" for href in self.external_fonts)
         for url in self.links:
             target = (url.path or self.path.name).lstrip("/") or "index.html"
             if target not in pages and not (root / target).is_file() and not (root / "public" / target).is_file():
@@ -97,7 +113,7 @@ print(f"Verified publication lists for {len(theorems)} Lean and {len(symbolic)} 
 # Keep public-facing evidence scoped to the audited revision.
 public_docs = [ROOT / "README.md", ROOT / "sdk/README.md", ROOT / "vault-app/scripts/fixtures/README.md"]
 public_docs.extend(ROOT / ("docs/" + name + ".md") for name in
-                   ("audit-scope", "formal-verification", "current-status", "ledger-integration", "testnet-demo", "preview"))
+                   ("audit-scope", "formal-verification", "current-status", "ledger-integration", "testnet-demo", "preview", "SPECIFICATION"))
 for file in public_docs:
     body = file.read_text()
     for link in re.findall(r"\]\(([^ )]+)\)", body):

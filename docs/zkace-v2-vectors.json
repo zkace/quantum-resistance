@@ -1,0 +1,127 @@
+{
+  "schema": "zkace-v2-spec-vectors/1",
+  "specVersion": "2.0-preview",
+  "sphincsC7PublicFixture": {
+    "chainId": "42161",
+    "zkNonce": "0",
+    "messageHash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "domainMsg": "0x386e1df031be45d12a872e1e63ea089216a2244cc9bed782dfe50009310295c9",
+    "commitment": "0x4ae2b80d1335643b2e73898fbb47df68c6bd532a0ccf0f998e95a56165f40c62",
+    "signatureFile": "contracts/test/fixtures/sphincs/sig_nonce0.hex",
+    "signatureByteLength": 3704,
+    "signatureKeccak256": "0xf489f1b83d03f0b57c05d4f81ba41fbb9c4b15e7f057e1a28dade91fd71e171e",
+    "expectedValidAtNonce0": true,
+    "expectedValidAtNonce1": false
+  },
+  "entryPointV07UserOpHash": {
+    "entryPoint": "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
+    "chainId": "42161",
+    "sender": "0x4444444444444444444444444444444444444444",
+    "nonce": "9",
+    "callData": "0xb61d27f60000000000000000000000007777777777777777777777777777777777777777000000000000000000000000000000000000000000000000016345785d8a000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000000",
+    "callGasLimit": "150000",
+    "verificationGasLimit": "350000",
+    "preVerificationGas": "100000",
+    "maxFeePerGas": "200000000",
+    "maxPriorityFeePerGas": "100000000",
+    "expectedUserOpHash": "0xf1118771e5a389c4889bf0cc6abdba1bc5ea23f98a8d3dcd9879fdf6a390c5a7"
+  },
+  "accountV2Domains": {
+    "chainId": "42161",
+    "account": "0x4444444444444444444444444444444444444444",
+    "guardian": "0x5555555555555555555555555555555555555555",
+    "largeCounter": "9007199254740993",
+    "userOpHash": "0xf1118771e5a389c4889bf0cc6abdba1bc5ea23f98a8d3dcd9879fdf6a390c5a7",
+    "expectedPqUserOpMessage": "0x5b4bc5a39bca769356653935970b34647236e8c138b48aed51c056e8a66f93dc",
+    "eip1271Hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "expectedPqEip1271Message": "0x6e4248130c3077271032ec9b1cc6648d69517cd52e88fc90a0cc6dc4e7a2db84",
+    "expectedHybridUserOpDigest": "0xed77f2f605f701e0789d2310596975ef3c34a747bc9dcdcaef2c90d6b9156906",
+    "hybridUserOpAuthEpoch": "7",
+    "expectedHybridEip1271Digest": "0x55366687dbca67285d9b7b448958ee864d286bf17b57157943ac8a601ad76352"
+  },
+  "pqMultisigV1": {
+    "threshold": 2,
+    "unsortedSigners": [
+      "0x3333333333333333333333333333333333333333333333333333333333333333",
+      "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "0x2222222222222222222222222222222222222222222222222222222222222222"
+    ],
+    "sortedSigners": [
+      "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "0x2222222222222222222222222222222222222222222222222222222222222222",
+      "0x3333333333333333333333333333333333333333333333333333333333333333"
+    ],
+    "expectedCommitment": "0xfffb7f24c1a183148847b864656d42a1db3d65cf152fb217a92aad1d4d7fb7c8",
+    "expectedOpSubMessage": "0x36c3b38ee031aeab4d02e251346cb145ca4aa4e6874380909b3e626327a2981e",
+    "expectedEip1271SubMessage": "0x01230db49e84428768bd6f2af78ef8b216411c9a61e893864066f139db13ecb3"
+  },
+  "safeGuardV1": {
+    "chainId": "42161",
+    "guardAddress": "0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D",
+    "safe": "0x6666666666666666666666666666666666666666",
+    "validator": "0x5509c61adFE7Fe3af7086a8cc3f62189650E1f09",
+    "idCom": "0x4ae2b80d1335643b2e73898fbb47df68c6bd532a0ccf0f998e95a56165f40c62",
+    "epoch": "9007199254740993",
+    "safeTxHash": "0xefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "expectedPopMessage": "0xc0bb19b4059aff803c3bb76d51bddc0e4ac335aa24089bc701a833b33b620e8e",
+    "expectedApprovalMessage": "0x178b16f23c2e927fb6587bc19678942bb93c97922bf90d2ef55a9bf0394849c8"
+  },
+  "signingRequests": [
+    {
+      "label": "account-userop",
+      "request": {
+        "schema": "zkace-signing-request/2",
+        "kind": "userop",
+        "chainId": 42161,
+        "vaultAddress": "0x4444444444444444444444444444444444444444",
+        "guardian": "0x5555555555555555555555555555555555555555",
+        "digest": "0xf1118771e5a389c4889bf0cc6abdba1bc5ea23f98a8d3dcd9879fdf6a390c5a7",
+        "authEpoch": "9007199254740993",
+        "zkNonce": "42",
+        "summary": "Spec conformance UserOp vector"
+      },
+      "expectedSignerInput": "0x5b4bc5a39bca769356653935970b34647236e8c138b48aed51c056e8a66f93dc"
+    },
+    {
+      "label": "account-eip1271",
+      "request": {
+        "schema": "zkace-signing-request/2",
+        "kind": "eip1271",
+        "chainId": 42161,
+        "vaultAddress": "0x4444444444444444444444444444444444444444",
+        "guardian": "0x5555555555555555555555555555555555555555",
+        "digest": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "authEpoch": "9007199254740993",
+        "summary": "Spec conformance EIP-1271 vector"
+      },
+      "expectedSignerInput": "0x6e4248130c3077271032ec9b1cc6648d69517cd52e88fc90a0cc6dc4e7a2db84"
+    },
+    {
+      "label": "safeguard-pop",
+      "request": {
+        "schema": "zkace-signing-request/2",
+        "kind": "safeguard-pop",
+        "chainId": 42161,
+        "vaultAddress": "0x6666666666666666666666666666666666666666",
+        "guardAddress": "0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D",
+        "validatorAddress": "0x5509c61adFE7Fe3af7086a8cc3f62189650E1f09",
+        "authEpoch": "9007199254740993",
+        "digest": "0x4ae2b80d1335643b2e73898fbb47df68c6bd532a0ccf0f998e95a56165f40c62"
+      },
+      "expectedSignerInput": "0xc0bb19b4059aff803c3bb76d51bddc0e4ac335aa24089bc701a833b33b620e8e"
+    },
+    {
+      "label": "safeguard-approve",
+      "request": {
+        "schema": "zkace-signing-request/2",
+        "kind": "safeguard-approve",
+        "chainId": 42161,
+        "vaultAddress": "0x6666666666666666666666666666666666666666",
+        "guardAddress": "0x16EAb710228C84051Bb1edA6d6E683DFC4A7794D",
+        "authEpoch": "9007199254740993",
+        "digest": "0xefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+      },
+      "expectedSignerInput": "0x178b16f23c2e927fb6587bc19678942bb93c97922bf90d2ef55a9bf0394849c8"
+    }
+  ]
+}

@@ -61,9 +61,9 @@ hooks.deregister();
 console.log('Built worker loaded C7 via JS/WASM, checked the public vector, rejected wrong and oversized counters, and locked.');
 
 const homepage = await readFile(resolve(site, 'index.html'), 'utf8');
-const motionScript = [...homepage.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)]
-  .find(([, code]) => code.includes('requestAnimationFrame'))?.[1];
-assert.ok(motionScript, 'Missing landing animation');
+assert.ok(homepage.includes('<script src="/hero.js" defer></script>'), 'Missing external hero.js script tag on index.html');
+const motionScript = await readFile(resolve(site, 'hero.js'), 'utf8');
+assert.ok(motionScript.includes('requestAnimationFrame'), 'Missing landing animation in hero.js');
 for (const reduced of [true, false]) {
   let frame = 0;
   const nop = () => {};

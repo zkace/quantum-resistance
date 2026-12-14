@@ -302,6 +302,7 @@ let estimateGeneration = 0;
 let endpointFormChain: string | undefined;
 let signing = false;
 let receiptPoll: AbortController | undefined;
+let lastSubmissionCode: string | undefined;
 const pendingOps = new Map<string, Hex>();
 // Keep this tab on the endpoints it verified until a local Settings change or reload.
 let endpoints = getAllEndpointOverrides();
@@ -1368,7 +1369,11 @@ function buildFactoryFields(s: VaultSession): { factory?: Address; factoryData?:
 
 class BundlerRejection extends Error {}
 // A status can help diagnose a failed request without proving the operation was dropped.
-class BundlerNotice extends Error {}
+class BundlerNotice extends Error {
+  constructor(message: string, readonly code: string) {
+    super(message);
+  }
+}
 
 async function bundlerRpc<T = any>(method: string, params: unknown[], signal?: AbortSignal): Promise<T> {
   if (needsEndpointReview()) throw new Error(endpointWarning);
@@ -1383,7 +1388,7 @@ async function bundlerRpc<T = any>(method: string, params: unknown[], signal?: A
     if (method === 'eth_sendUserOperation') {
       const hint = res.status === 429 ? 'Rate limit reached.' :
         [401, 403].includes(res.status) ? 'Check provider access.' : 'Check the provider status.';
-      throw new BundlerNotice(`Bundler HTTP ${res.status}. ${hint}`);
+      throw new BundlerNotice(`Bundler HTTP ${res.status}. ${hint}`, `http:${res.status}`);
     }
     const body = await res.text().catch(() => '');
     throw new Error(`Bundler HTTP ${res.status} (${method}): ${body.slice(0, 140)}`);
@@ -1394,7 +1399,7 @@ async function bundlerRpc<T = any>(method: string, params: unknown[], signal?: A
     if (method === 'eth_sendUserOperation' && ![-32600, -32601, -32602].includes(json.error.code ?? 0)) {
       const code = json.error.code;
       if (typeof code === 'number' && Number.isInteger(code) && code >= -32599 && code <= -32500) {
-        throw new BundlerNotice(`Bundler RPC ${code}. Check validation and sponsorship with the provider.`);
+        throw new BundlerNotice(`Bundler RPC ${code}. Check validation and sponsorship with the provider.`, `rpc:${code}`);
       }
       throw new Error('Ambiguous submission result.');
     }
@@ -1859,12 +1864,14 @@ async function performVaultUserOp(
   // Preserve the identifier before dispatch. Reload can happen during the
   // POST or the first receipt read, long before polling times out.
   const persisted = savePendingOp(userOpHash);
+  lastSubmissionCode = undefined;
   try {
     let submittedHash: Hex;
     try {
       submittedHash = await bundlerRpc<Hex>('eth_sendUserOperation', [unpackedFinal, ENTRY_POINT_V07]);
     } catch (error) {
       if (error instanceof BundlerRejection) throw error;
+      lastSubmissionCode = error instanceof BundlerNotice ? error.code : 'ambiguous';
       const hint = error instanceof BundlerNotice ? ' ' + error.message : '';
       throw new PendingOperation(userOpHash, hint + ' No definitive acknowledgement. The bundler may already have this operation.');
     }
@@ -1919,6 +1926,7 @@ function savePendingOp(hash: Hex): boolean {
 
 function clearSavedPendingOp(slug = activeChainSlug) {
   if (!session) return;
+  if (slug === activeChainSlug) lastSubmissionCode = undefined;
   const key = pendingStorageKey(slug, session.vaultAddress);
   pendingOps.delete(key);
   try {
@@ -3172,6 +3180,7 @@ function copySensitiveText(text: string, btn: HTMLElement) {
 }
 
 function clearLookup() {
+  lastSubmissionCode = undefined;
   $<HTMLInputElement>('lookup-hash').value = '';
   $('lookup-status').textContent = '';
   $<HTMLTextAreaElement>('support-json').value = '';
@@ -3249,6 +3258,7 @@ function wirePreview() {
       accountError: Boolean(session?.stateError), simulation: localNodeConfirmed && localEndpointsOnly(),
       pending: Boolean(session && pendingOps.has(pendingStorageKey(activeChainSlug, session.vaultAddress))),
       release: PUBLIC_LIVE_RELEASE_ENABLED,
+      lastSubmissionCode,
     }), null, 2);
     area.focus();
     area.select();

@@ -69,7 +69,7 @@ Safe-specific testing of the full lifecycle. Keep a standalone route available.
 
 ## Integrate and reproduce
 
-Start with [the SDK example](../sdk/README.md), [testnet inventory](testnet-demo.md)
+Start with [the protocol specification](SPECIFICATION.md), [the SDK example](../sdk/README.md), [testnet inventory](testnet-demo.md)
 and [Ledger display inputs](ledger-integration.md). See [offline prerequisites
 and commands](../README.md#testing--verification). The suite needs matching
 submodules, Python with tarfile data filtering, the pinned compilers and cached

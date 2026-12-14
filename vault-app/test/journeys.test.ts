@@ -561,13 +561,13 @@ it('checks a pasted hash without opening a vault, ignores stale replies and reda
 });
 
 it.each([
-  [-32000, 'No definitive acknowledgement'],
-  [-32500, 'Bundler RPC -32500'],
-  [-32501, 'Bundler RPC -32501'],
-  [429, 'Rate limit reached'],
-  [401, 'Check provider access'],
-  [403, 'Check provider access'],
-] as const)('keeps provider response %i pending without echoing raw data', async (code, hint) => {
+  [-32000, 'No definitive acknowledgement', 'ambiguous'],
+  [-32500, 'Bundler RPC -32500', 'rpc:-32500'],
+  [-32501, 'Bundler RPC -32501', 'rpc:-32501'],
+  [429, 'Rate limit reached', 'http:429'],
+  [401, 'Check provider access', 'http:401'],
+  [403, 'Check provider access', 'http:403'],
+] as const)('keeps provider response %i pending without echoing raw data', async (code, hint, supportCode) => {
   const { el, sessStorage } = await boot();
   const originalFetch = fetch;
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
@@ -583,8 +583,14 @@ it.each([
   await vi.waitFor(() => expect(el('send-inline-error').textContent).toContain(hint));
   expect(el('send-inline-error').textContent).not.toContain('private body');
   expect(sessStorage.size).toBe(1);
+  await el('support-summary').fire();
+  const summary = JSON.parse(el('support-json').value);
+  expect(summary.lastSubmissionCode).toBe(supportCode);
+  expect(JSON.stringify(summary)).not.toContain('private body');
   await box.children.at(-1).fire();
   expect(sessStorage.size).toBe(0);
+  await el('support-summary').fire();
+  expect(JSON.parse(el('support-json').value).lastSubmissionCode).toBeUndefined();
 });
 
 

@@ -106,7 +106,7 @@ if (flags.has('--preview') || flags.has('--check')) {
   for (const [surface, project] of [[website, 'website'], [vault, 'vault-app']]) {
     const publicAssets = walkSorted(path.join(repoRoot, project, 'public'));
     const approved = project === 'website'
-      ? ['favicon.svg','manifest.json','faq.html','md.html','scanner.html','scanner.js','verification.html']
+      ? ['favicon.svg','hero.js','manifest.json','faq.html','md.html','scanner.html','scanner.js','verification.html']
       : ['favicon.svg', ...['sphincs','stark'].flatMap(scheme => {
         const base = 'wasm/' + scheme + '/';
         return [base + 'package.json', ...['.js','.d.ts','_bg.wasm','_bg.wasm.d.ts']
